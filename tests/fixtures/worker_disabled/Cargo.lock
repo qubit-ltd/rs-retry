@@ -55,8 +55,6 @@ dependencies = [
 [[package]]
 name = "qubit-retry"
 version = "0.26.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b0644c05ebb2ff1922e22955976cfcc8c7ddf51f402f1aaf8ea4fe4a5c7d433"
 dependencies = [
  "fastrand",
  "qubit-budget",
