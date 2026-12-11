@@ -15,6 +15,15 @@
 //! by a soft budget. Cancellation and hard-timeout priorities depend on the
 //! selected facade, and completion requires valid clock accounting.
 
+#![cfg_attr(
+    not(feature = "worker"),
+    doc = "\n\n## Worker feature gate\n\nWorker-only public types cannot be imported without the `worker` feature:\n\n```compile_fail\nuse qubit_retry::WorkerRetry;\n```"
+)]
+#![cfg_attr(
+    feature = "worker",
+    doc = "\n\n## Worker feature gate\n\nThe `worker` feature exposes the worker retry facade:\n\n```no_run\nuse qubit_retry::{RetryConfig, WorkerRetry};\n\nlet config = RetryConfig::<()>::builder().build().expect(\"valid config\");\nlet _retry = WorkerRetry::new(&config);\n```"
+)]
+
 pub mod backoff;
 pub mod budget;
 mod context;
