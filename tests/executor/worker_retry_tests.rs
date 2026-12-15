@@ -435,6 +435,7 @@ fn test_worker_retry_matches_shared_infrastructure_and_timeout_matrix() {
 
 #[test]
 fn test_worker_retry_reports_still_running_with_active_scope() {
+    run_worker_test(|| {
     let (release_sender, release_receiver) = mpsc::channel();
     let release_receiver = Arc::new(Mutex::new(release_receiver));
     let clock = ManualMonotonicClock::new_shared();
@@ -477,6 +478,8 @@ fn test_worker_retry_reports_still_running_with_active_scope() {
         error.context().current_hard_attempt_timeout(),
         Some(Duration::from_millis(1))
     );
+
+    });
 }
 
 /// Advancing the injected clock, not wall time, must expire a worker attempt.
@@ -572,6 +575,7 @@ fn test_worker_timeout_poll_failure_reaps_operation() {
 /// live.
 #[test]
 fn test_worker_timeout_poll_failure_retains_live_worker_trigger() {
+    run_worker_test(|| {
     let (release_sender, release_receiver) = mpsc::channel();
     let release_receiver = Arc::new(Mutex::new(release_receiver));
     let chain_config4 = RetryConfig::<TestError>::builder().build().expect("valid config");
@@ -603,4 +607,6 @@ fn test_worker_timeout_poll_failure_retains_live_worker_trigger() {
         }
     ));
     assert_eq!(error.context().attempts(), 1);
+
+    });
 }

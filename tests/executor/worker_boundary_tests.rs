@@ -16,7 +16,10 @@ use std::time::Duration;
 use qubit_atomic::Atomic;
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;
+use qubit_clock::MonotonicInstant;
+use qubit_clock::TimeError;
 use qubit_clock::Timer;
+use qubit_clock::TimerFuture;
 use qubit_clock::test_util::FaultInjectingTimer;
 use qubit_clock::test_util::TimerFailurePoint;
 use qubit_retry::AttemptFailure;
@@ -37,9 +40,32 @@ use crate::support::AdvancingObserver;
 use crate::support::FixedRetryRandomSource;
 use crate::support::TestError;
 use crate::support::retry_once_policy;
+use crate::support::run_worker_test;
+use crate::support::wait_for_cancellation;
+
+struct SecondRegistrationFailsTimer {
+    clock: Arc<ManualMonotonicClock>,
+    timer: Arc<dyn Timer>,
+    registrations: Atomic<usize>,
+}
+
+impl Timer for SecondRegistrationFailsTimer {
+    fn clock(&self) -> &dyn MonotonicClock {
+        self.clock.as_ref()
+    }
+
+    fn at(&self, deadline: MonotonicInstant) -> Result<TimerFuture, TimeError> {
+        if self.registrations.fetch_inc() == 1 {
+            Err(TimeError::InstantOverflow)
+        } else {
+            self.timer.at(deadline)
+        }
+    }
+}
 
 #[test]
 fn test_worker_facade_reports_timer_panic_and_detached_worker() {
+    run_worker_test(|| {
     let timer: Arc<dyn Timer> = Arc::new(FaultInjectingTimer::backend_unavailable(
         TimerFailurePoint::Registration,
         "retry-test",
@@ -126,9 +152,9 @@ fn test_worker_facade_reports_timer_panic_and_detached_worker() {
             operation_clock
                 .advance(Duration::from_millis(1))
                 .expect("expire admitted attempt");
-            while !token.is_cancelled() {
-                thread::yield_now();
-            }
+            let watchdog_fired = Atomic::new(false);
+            wait_for_cancellation(&token, &watchdog_fired);
+            assert!(!watchdog_fired.load(), "worker cancellation watchdog fired");
             Ok::<_, TestError>(())
         })
         .unwrap_err();
@@ -222,14 +248,16 @@ fn test_worker_facade_reports_timer_panic_and_detached_worker() {
         }
     ));
 
-    let cap_timer: Arc<dyn Timer> = Arc::new(FaultInjectingTimer::backend_unavailable(
-        TimerFailurePoint::Registration,
-        "retry-test",
-        "offline",
-    ));
+    let cap_clock = ManualMonotonicClock::new_shared();
+    let cap_timer: Arc<dyn Timer> = Arc::new(SecondRegistrationFailsTimer {
+        timer: cap_clock.new_timer(),
+        clock: cap_clock,
+        registrations: Atomic::<usize>::new(0),
+    });
     let cap_config = RetryConfig::<TestError>::builder()
         .max_attempts(2)
         .backoff(BackoffPolicy::fixed(Duration::from_secs(2)))
+        .fallback(RetryFallback::Retry)
         .build()
         .expect("valid config");
     let cap_error = WorkerRetry::new(&cap_config)
@@ -244,6 +272,9 @@ fn test_worker_facade_reports_timer_panic_and_detached_worker() {
             ..
         }
     ));
+    assert_eq!(cap_error.context().attempts(), 1);
+    assert_eq!(cap_error.context().current_attempt(), None);
+    assert_eq!(cap_error.last_error(), Some(&TestError("retry")));
 
     let config6 = RetryConfig::<TestError>::builder()
         .max_attempts(1)
@@ -260,6 +291,7 @@ fn test_worker_facade_reports_timer_panic_and_detached_worker() {
             ..
         }
     ));
+    });
 }
 
 /// Covers worker thread naming through a successful worker attempt.
