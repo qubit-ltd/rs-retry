@@ -66,231 +66,231 @@ impl Timer for SecondRegistrationFailsTimer {
 #[test]
 fn test_worker_facade_reports_timer_panic_and_detached_worker() {
     run_worker_test(|| {
-    let timer: Arc<dyn Timer> = Arc::new(FaultInjectingTimer::backend_unavailable(
-        TimerFailurePoint::Registration,
-        "retry-test",
-        "offline",
-    ));
-    let random = Arc::new(FixedRetryRandomSource::new(0.5));
-    let config = RetryConfig::<TestError>::builder()
-        .policy(retry_once_policy())
-        .fallback(RetryFallback::Retry)
-        .build()
-        .expect("valid config");
-    let timer_error = WorkerRetry::new(&config)
-        .timer(timer)
-        .random_source(random)
-        .run(|_| Err::<(), _>(TestError("retry")))
-        .unwrap_err();
-    assert!(matches!(
-        timer_error.reason(),
-        RetryErrorReason::Infrastructure {
-            failure: RetryInfrastructureFailure::Timer { .. },
-            ..
-        }
-    ));
+        let timer: Arc<dyn Timer> = Arc::new(FaultInjectingTimer::backend_unavailable(
+            TimerFailurePoint::Registration,
+            "retry-test",
+            "offline",
+        ));
+        let random = Arc::new(FixedRetryRandomSource::new(0.5));
+        let config = RetryConfig::<TestError>::builder()
+            .policy(retry_once_policy())
+            .fallback(RetryFallback::Retry)
+            .build()
+            .expect("valid config");
+        let timer_error = WorkerRetry::new(&config)
+            .timer(timer)
+            .random_source(random)
+            .run(|_| Err::<(), _>(TestError("retry")))
+            .unwrap_err();
+        assert!(matches!(
+            timer_error.reason(),
+            RetryErrorReason::Infrastructure {
+                failure: RetryInfrastructureFailure::Timer { .. },
+                ..
+            }
+        ));
 
-    let config2 = RetryConfig::<TestError>::builder()
-        .policy(retry_once_policy())
-        .build()
-        .expect("valid config");
-    let panic_error = WorkerRetry::new(&config2)
-        .run(|_| -> Result<(), TestError> { panic!("isolated") })
-        .unwrap_err();
-    assert!(matches!(panic_error.reason(), RetryErrorReason::Aborted));
+        let config2 = RetryConfig::<TestError>::builder()
+            .policy(retry_once_policy())
+            .build()
+            .expect("valid config");
+        let panic_error = WorkerRetry::new(&config2)
+            .run(|_| -> Result<(), TestError> { panic!("isolated") })
+            .unwrap_err();
+        assert!(matches!(panic_error.reason(), RetryErrorReason::Aborted));
 
-    let (release_sender, release_receiver) = mpsc::channel();
-    let release_receiver = Arc::new(Mutex::new(release_receiver));
-    let clock = ManualMonotonicClock::new_shared();
-    let operation_clock = Arc::clone(&clock);
-    let config3 = RetryConfig::<TestError>::builder()
-        .policy(retry_once_policy())
-        .build()
-        .expect("valid config");
-    let detached = WorkerRetry::new(&config3)
-        .timer(clock.new_timer())
-        .hard_attempt_timeout(Duration::from_millis(1))
-        .cancellation_grace(Duration::from_millis(1))
-        .run({
-            let release_receiver = Arc::clone(&release_receiver);
-            move |_| {
+        let (release_sender, release_receiver) = mpsc::channel();
+        let release_receiver = Arc::new(Mutex::new(release_receiver));
+        let clock = ManualMonotonicClock::new_shared();
+        let operation_clock = Arc::clone(&clock);
+        let config3 = RetryConfig::<TestError>::builder()
+            .policy(retry_once_policy())
+            .build()
+            .expect("valid config");
+        let detached = WorkerRetry::new(&config3)
+            .timer(clock.new_timer())
+            .hard_attempt_timeout(Duration::from_millis(1))
+            .cancellation_grace(Duration::from_millis(1))
+            .run({
+                let release_receiver = Arc::clone(&release_receiver);
+                move |_| {
+                    operation_clock
+                        .advance(Duration::from_millis(1))
+                        .expect("expire admitted attempt");
+                    release_receiver.lock().unwrap().recv().unwrap();
+                    Ok::<_, TestError>(())
+                }
+            })
+            .unwrap_err();
+        release_sender.send(()).unwrap();
+        assert!(matches!(
+            detached.reason(),
+            RetryErrorReason::Infrastructure {
+                failure: RetryInfrastructureFailure::WorkerStillRunning {
+                    trigger: WorkerStopTrigger::AttemptTimeout
+                },
+                ..
+            }
+        ));
+        assert_eq!(detached.context().current_attempt().map(NonZeroU32::get), Some(1));
+        assert_eq!(
+            detached.context().current_hard_attempt_timeout(),
+            Some(Duration::from_millis(1))
+        );
+
+        let clock = ManualMonotonicClock::new_shared();
+        let operation_clock = Arc::clone(&clock);
+        let chain_config1 = RetryConfig::<TestError>::builder()
+            .policy(retry_once_policy())
+            .build()
+            .expect("valid config");
+        let zero_grace = WorkerRetry::new(&chain_config1)
+            .hard_attempt_timeout(Duration::from_millis(1))
+            .timer(clock.new_timer())
+            .cancellation_grace(Duration::ZERO)
+            .run(move |token| {
                 operation_clock
                     .advance(Duration::from_millis(1))
                     .expect("expire admitted attempt");
-                release_receiver.lock().unwrap().recv().unwrap();
+                let watchdog_fired = Atomic::new(false);
+                wait_for_cancellation(&token, &watchdog_fired);
+                assert!(!watchdog_fired.load(), "worker cancellation watchdog fired");
                 Ok::<_, TestError>(())
+            })
+            .unwrap_err();
+        assert!(matches!(
+            zero_grace.reason(),
+            RetryErrorReason::Infrastructure {
+                failure: RetryInfrastructureFailure::WorkerStillRunning {
+                    trigger: WorkerStopTrigger::AttemptTimeout,
+                },
+                ..
+            } | RetryErrorReason::TimedOut {
+                scope: RetryTimeoutScope::Attempt,
+                ..
             }
-        })
-        .unwrap_err();
-    release_sender.send(()).unwrap();
-    assert!(matches!(
-        detached.reason(),
-        RetryErrorReason::Infrastructure {
-            failure: RetryInfrastructureFailure::WorkerStillRunning {
-                trigger: WorkerStopTrigger::AttemptTimeout
-            },
-            ..
-        }
-    ));
-    assert_eq!(detached.context().current_attempt().map(NonZeroU32::get), Some(1));
-    assert_eq!(
-        detached.context().current_hard_attempt_timeout(),
-        Some(Duration::from_millis(1))
-    );
+        ));
 
-    let clock = ManualMonotonicClock::new_shared();
-    let operation_clock = Arc::clone(&clock);
-    let chain_config1 = RetryConfig::<TestError>::builder()
-        .policy(retry_once_policy())
-        .build()
-        .expect("valid config");
-    let zero_grace = WorkerRetry::new(&chain_config1)
-        .hard_attempt_timeout(Duration::from_millis(1))
-        .timer(clock.new_timer())
-        .cancellation_grace(Duration::ZERO)
-        .run(move |token| {
-            operation_clock
-                .advance(Duration::from_millis(1))
-                .expect("expire admitted attempt");
-            let watchdog_fired = Atomic::new(false);
-            wait_for_cancellation(&token, &watchdog_fired);
-            assert!(!watchdog_fired.load(), "worker cancellation watchdog fired");
-            Ok::<_, TestError>(())
-        })
-        .unwrap_err();
-    assert!(matches!(
-        zero_grace.reason(),
-        RetryErrorReason::Infrastructure {
-            failure: RetryInfrastructureFailure::WorkerStillRunning {
-                trigger: WorkerStopTrigger::AttemptTimeout,
-            },
-            ..
-        } | RetryErrorReason::TimedOut {
-            scope: RetryTimeoutScope::Attempt,
-            ..
-        }
-    ));
+        let config4 = RetryConfig::<TestError>::builder()
+            .max_attempts(1)
+            .fallback(RetryFallback::Retry)
+            .build()
+            .expect("valid config");
+        let attempts_exhausted = WorkerRetry::new(&config4)
+            .run(|_| Err::<(), _>(TestError("only attempt")))
+            .unwrap_err();
+        assert!(matches!(
+            attempts_exhausted.reason(),
+            RetryErrorReason::Exhausted {
+                limit: RetryLimitKind::Attempts,
+                ..
+            }
+        ));
 
-    let config4 = RetryConfig::<TestError>::builder()
-        .max_attempts(1)
-        .fallback(RetryFallback::Retry)
-        .build()
-        .expect("valid config");
-    let attempts_exhausted = WorkerRetry::new(&config4)
-        .run(|_| Err::<(), _>(TestError("only attempt")))
-        .unwrap_err();
-    assert!(matches!(
-        attempts_exhausted.reason(),
-        RetryErrorReason::Exhausted {
-            limit: RetryLimitKind::Attempts,
-            ..
-        }
-    ));
+        let delay_config = RetryConfig::<TestError>::builder()
+            .max_attempts(2)
+            .total_time_budget(Duration::from_millis(1))
+            .backoff(BackoffPolicy::fixed(Duration::from_secs(1)))
+            .fallback(RetryFallback::Retry)
+            .build()
+            .expect("valid config");
+        let delay_rejected = WorkerRetry::new(&delay_config)
+            .run(|_| Err::<(), _>(TestError("retry")))
+            .unwrap_err();
+        assert!(matches!(
+            delay_rejected.reason(),
+            RetryErrorReason::Exhausted {
+                limit: RetryLimitKind::TotalElapsed,
+                ..
+            }
+        ));
 
-    let delay_config = RetryConfig::<TestError>::builder()
-        .max_attempts(2)
-        .total_time_budget(Duration::from_millis(1))
-        .backoff(BackoffPolicy::fixed(Duration::from_secs(1)))
-        .fallback(RetryFallback::Retry)
-        .build()
-        .expect("valid config");
-    let delay_rejected = WorkerRetry::new(&delay_config)
-        .run(|_| Err::<(), _>(TestError("retry")))
-        .unwrap_err();
-    assert!(matches!(
-        delay_rejected.reason(),
-        RetryErrorReason::Exhausted {
-            limit: RetryLimitKind::TotalElapsed,
-            ..
-        }
-    ));
+        let clock = ManualMonotonicClock::new_shared();
+        let observer_config = RetryConfig::<TestError>::builder()
+            .total_time_budget(Duration::from_secs(1))
+            .observer(AdvancingObserver(Arc::clone(&clock)))
+            .build()
+            .expect("valid config");
+        let expired_by_observer = WorkerRetry::new(&observer_config)
+            .timer(clock.new_timer())
+            .run(|_| Ok::<_, TestError>(()))
+            .unwrap_err();
+        assert!(matches!(
+            expired_by_observer.reason(),
+            RetryErrorReason::Exhausted {
+                limit: RetryLimitKind::TotalElapsed,
+                ..
+            }
+        ));
 
-    let clock = ManualMonotonicClock::new_shared();
-    let observer_config = RetryConfig::<TestError>::builder()
-        .total_time_budget(Duration::from_secs(1))
-        .observer(AdvancingObserver(Arc::clone(&clock)))
-        .build()
-        .expect("valid config");
-    let expired_by_observer = WorkerRetry::new(&observer_config)
-        .timer(clock.new_timer())
-        .run(|_| Ok::<_, TestError>(()))
-        .unwrap_err();
-    assert!(matches!(
-        expired_by_observer.reason(),
-        RetryErrorReason::Exhausted {
-            limit: RetryLimitKind::TotalElapsed,
-            ..
-        }
-    ));
+        let config5 = RetryConfig::<TestError>::builder()
+            .policy(retry_once_policy())
+            .rule(|_: &AttemptFailure<TestError>, _: &RetryContext| panic!("rule panic"))
+            .build()
+            .expect("valid config");
+        let rule_panics = WorkerRetry::new(&config5)
+            .run(|_| Err::<(), _>(TestError("retry")))
+            .unwrap_err();
+        assert!(matches!(rule_panics.reason(), RetryErrorReason::CallbackFailed { .. }));
 
-    let config5 = RetryConfig::<TestError>::builder()
-        .policy(retry_once_policy())
-        .rule(|_: &AttemptFailure<TestError>, _: &RetryContext| panic!("rule panic"))
-        .build()
-        .expect("valid config");
-    let rule_panics = WorkerRetry::new(&config5)
-        .run(|_| Err::<(), _>(TestError("retry")))
-        .unwrap_err();
-    assert!(matches!(rule_panics.reason(), RetryErrorReason::CallbackFailed { .. }));
+        let zero_config = RetryConfig::<TestError>::builder()
+            .total_time_budget(Duration::ZERO)
+            .build()
+            .expect("valid config");
+        let zero_budget = WorkerRetry::new(&zero_config)
+            .run(|_| Ok::<_, TestError>(()))
+            .unwrap_err();
+        assert!(matches!(
+            zero_budget.reason(),
+            RetryErrorReason::Exhausted {
+                limit: RetryLimitKind::TotalElapsed,
+                ..
+            }
+        ));
 
-    let zero_config = RetryConfig::<TestError>::builder()
-        .total_time_budget(Duration::ZERO)
-        .build()
-        .expect("valid config");
-    let zero_budget = WorkerRetry::new(&zero_config)
-        .run(|_| Ok::<_, TestError>(()))
-        .unwrap_err();
-    assert!(matches!(
-        zero_budget.reason(),
-        RetryErrorReason::Exhausted {
-            limit: RetryLimitKind::TotalElapsed,
-            ..
-        }
-    ));
+        let cap_clock = ManualMonotonicClock::new_shared();
+        let cap_timer: Arc<dyn Timer> = Arc::new(SecondRegistrationFailsTimer {
+            timer: cap_clock.new_timer(),
+            clock: cap_clock,
+            registrations: Atomic::<usize>::new(0),
+        });
+        let cap_config = RetryConfig::<TestError>::builder()
+            .max_attempts(2)
+            .backoff(BackoffPolicy::fixed(Duration::from_secs(2)))
+            .fallback(RetryFallback::Retry)
+            .build()
+            .expect("valid config");
+        let cap_error = WorkerRetry::new(&cap_config)
+            .hard_flow_timeout(Duration::from_secs(1))
+            .timer(cap_timer)
+            .run(|_| Err::<(), _>(TestError("retry")))
+            .unwrap_err();
+        assert!(matches!(
+            cap_error.reason(),
+            RetryErrorReason::Infrastructure {
+                failure: RetryInfrastructureFailure::Timer { .. },
+                ..
+            }
+        ));
+        assert_eq!(cap_error.context().attempts(), 1);
+        assert_eq!(cap_error.context().current_attempt(), None);
+        assert_eq!(cap_error.last_error(), Some(&TestError("retry")));
 
-    let cap_clock = ManualMonotonicClock::new_shared();
-    let cap_timer: Arc<dyn Timer> = Arc::new(SecondRegistrationFailsTimer {
-        timer: cap_clock.new_timer(),
-        clock: cap_clock,
-        registrations: Atomic::<usize>::new(0),
-    });
-    let cap_config = RetryConfig::<TestError>::builder()
-        .max_attempts(2)
-        .backoff(BackoffPolicy::fixed(Duration::from_secs(2)))
-        .fallback(RetryFallback::Retry)
-        .build()
-        .expect("valid config");
-    let cap_error = WorkerRetry::new(&cap_config)
-        .hard_flow_timeout(Duration::from_secs(1))
-        .timer(cap_timer)
-        .run(|_| Err::<(), _>(TestError("retry")))
-        .unwrap_err();
-    assert!(matches!(
-        cap_error.reason(),
-        RetryErrorReason::Infrastructure {
-            failure: RetryInfrastructureFailure::Timer { .. },
-            ..
-        }
-    ));
-    assert_eq!(cap_error.context().attempts(), 1);
-    assert_eq!(cap_error.context().current_attempt(), None);
-    assert_eq!(cap_error.last_error(), Some(&TestError("retry")));
-
-    let config6 = RetryConfig::<TestError>::builder()
-        .max_attempts(1)
-        .rule(|_: &AttemptFailure<TestError>, _: &RetryContext| RetryDecision::Retry)
-        .build()
-        .expect("valid config");
-    let explicit_retry = WorkerRetry::new(&config6)
-        .run(|_| Err::<(), _>(TestError("retry")))
-        .unwrap_err();
-    assert!(matches!(
-        explicit_retry.reason(),
-        RetryErrorReason::Exhausted {
-            limit: RetryLimitKind::Attempts,
-            ..
-        }
-    ));
+        let config6 = RetryConfig::<TestError>::builder()
+            .max_attempts(1)
+            .rule(|_: &AttemptFailure<TestError>, _: &RetryContext| RetryDecision::Retry)
+            .build()
+            .expect("valid config");
+        let explicit_retry = WorkerRetry::new(&config6)
+            .run(|_| Err::<(), _>(TestError("retry")))
+            .unwrap_err();
+        assert!(matches!(
+            explicit_retry.reason(),
+            RetryErrorReason::Exhausted {
+                limit: RetryLimitKind::Attempts,
+                ..
+            }
+        ));
     });
 }
 

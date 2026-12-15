@@ -154,16 +154,14 @@ fn assert_tls_exit_is_bounded(operation_fails: bool, trigger: WorkerStopTrigger)
 #[test]
 fn test_worker_success_accounts_tls_exit_time() {
     run_worker_test(|| {
-    assert_tls_exit_time_accounted(false);
-
+        assert_tls_exit_time_accounted(false);
     });
 }
 
 #[test]
 fn test_worker_failure_tls_time_exhausts_operation_budget() {
     run_worker_test(|| {
-    assert_tls_exit_time_accounted(true);
-
+        assert_tls_exit_time_accounted(true);
     });
 }
 

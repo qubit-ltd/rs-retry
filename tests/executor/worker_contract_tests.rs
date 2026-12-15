@@ -22,8 +22,8 @@ use qubit_retry::AttemptFailure;
 use qubit_retry::BackoffPolicy;
 use qubit_retry::RetryCancellationToken;
 use qubit_retry::RetryConfig;
-use qubit_retry::RetryDecision;
 use qubit_retry::RetryContext;
+use qubit_retry::RetryDecision;
 use qubit_retry::RetryErrorReason;
 use qubit_retry::RetryFallback;
 use qubit_retry::RetryPolicy;
@@ -195,7 +195,9 @@ fn test_worker_flow_timeout_preempts_every_rule_decision() {
                 .hard_flow_timeout(Duration::from_millis(10))
                 .cancellation_grace(Duration::from_millis(50))
                 .run(move |token| {
-                    operation_clock.advance(Duration::from_millis(10)).expect("expire flow deadline");
+                    operation_clock
+                        .advance(Duration::from_millis(10))
+                        .expect("expire flow deadline");
                     wait_for_cancellation(&token, &operation_watchdog);
                     Err::<(), _>(UnitTestError)
                 })

@@ -180,56 +180,55 @@ impl RetryObserver<TestError> for CountAttemptFailed {
 #[test]
 fn test_worker_backoff_without_cancellation_token_reaches_next_attempt() {
     run_worker_test(|| {
-    let operation_calls = Arc::new(Atomic::<usize>::new(0));
-    let runner_operation_calls = Arc::clone(&operation_calls);
-    let (registered_sender, registered_receiver) = mpsc::channel();
-    let timer_state = Arc::new(PendingTimerState {
-        ready: Atomic::<bool>::new(false),
-        waker: Mutex::new(None),
-    });
-    let timer = Arc::new(PendingTimer {
-        clock: ManualMonotonicClock::new_shared(),
-        registered: registered_sender,
-        state: Arc::clone(&timer_state),
-    });
-    let (result_sender, result_receiver) = mpsc::channel();
-    let runner = thread::spawn(move || {
-        let config = RetryConfig::<TestError>::builder()
-            .max_attempts(2)
-            .backoff(BackoffPolicy::fixed(Duration::from_secs(60)))
-            .fallback(RetryFallback::Retry)
-            .build()
-            .expect("valid config");
-        let result = WorkerRetry::new(&config)
-            .timer(timer)
-            .run(move |_: AttemptCancellationToken| {
-                if runner_operation_calls.fetch_inc() == 0 {
-                    Err(TestError("retry"))
-                } else {
-                    Ok(42_u32)
-                }
-            });
-        result_sender
-            .send(result)
-            .expect("test should receive the retry result");
-    });
+        let operation_calls = Arc::new(Atomic::<usize>::new(0));
+        let runner_operation_calls = Arc::clone(&operation_calls);
+        let (registered_sender, registered_receiver) = mpsc::channel();
+        let timer_state = Arc::new(PendingTimerState {
+            ready: Atomic::<bool>::new(false),
+            waker: Mutex::new(None),
+        });
+        let timer = Arc::new(PendingTimer {
+            clock: ManualMonotonicClock::new_shared(),
+            registered: registered_sender,
+            state: Arc::clone(&timer_state),
+        });
+        let (result_sender, result_receiver) = mpsc::channel();
+        let runner = thread::spawn(move || {
+            let config = RetryConfig::<TestError>::builder()
+                .max_attempts(2)
+                .backoff(BackoffPolicy::fixed(Duration::from_secs(60)))
+                .fallback(RetryFallback::Retry)
+                .build()
+                .expect("valid config");
+            let result = WorkerRetry::new(&config)
+                .timer(timer)
+                .run(move |_: AttemptCancellationToken| {
+                    if runner_operation_calls.fetch_inc() == 0 {
+                        Err(TestError("retry"))
+                    } else {
+                        Ok(42_u32)
+                    }
+                });
+            result_sender
+                .send(result)
+                .expect("test should receive the retry result");
+        });
 
-    let registered = registered_receiver.recv_timeout(Duration::from_secs(2));
-    if registered.is_err() {
+        let registered = registered_receiver.recv_timeout(Duration::from_secs(2));
+        if registered.is_err() {
+            timer_state.complete();
+            panic!("worker backoff timer registration did not complete: {registered:?}");
+        }
         timer_state.complete();
-        panic!("worker backoff timer registration did not complete: {registered:?}");
-    }
-    timer_state.complete();
-    let success = result_receiver
-        .recv_timeout(Duration::from_secs(2))
-        .expect("worker backoff result did not arrive before watchdog");
-    join_runner_before_watchdog(runner);
-    let success = success.expect("the second worker attempt should succeed");
+        let success = result_receiver
+            .recv_timeout(Duration::from_secs(2))
+            .expect("worker backoff result did not arrive before watchdog");
+        join_runner_before_watchdog(runner);
+        let success = success.expect("the second worker attempt should succeed");
 
-    assert_eq!(*success.value(), 42);
-    assert_eq!(success.context().attempts(), 2);
-    assert_eq!(operation_calls.load(), 2);
-
+        assert_eq!(*success.value(), 42);
+        assert_eq!(success.context().attempts(), 2);
+        assert_eq!(operation_calls.load(), 2);
     });
 }
 
@@ -375,69 +374,68 @@ fn test_worker_attempt_cancellation_discards_late_error() {
 #[test]
 fn test_worker_cancellation_reports_still_running_with_cancellation_trigger() {
     run_worker_test(|| {
-    let cancellation = RetryCancellationToken::new();
-    let operation_cancellation = cancellation.clone();
-    let operation_calls = Arc::new(Atomic::<usize>::new(0));
-    let failed_observer_calls = Arc::new(Atomic::<usize>::new(0));
-    let rule_calls = Arc::new(Atomic::<usize>::new(0));
-    let (release_sender, release_receiver) = mpsc::channel();
-    let release_receiver = Arc::new(Mutex::new(release_receiver));
-    let config = RetryConfig::<TestError>::builder()
-        .max_attempts(2)
-        .backoff(BackoffPolicy::immediate())
-        .observer(CountAttemptFailed {
-            calls: Arc::clone(&failed_observer_calls),
-        })
-        .rule({
-            let rule_calls = Arc::clone(&rule_calls);
-            move |_: &AttemptFailure<TestError>, _: &RetryContext| {
-                rule_calls.fetch_inc();
-                RetryDecision::Retry
-            }
-        })
-        .build()
-        .expect("valid config");
-    let error = WorkerRetry::new(&config)
-        .cancellation_grace(Duration::ZERO)
-        .cancellation_token(cancellation)
-        .run({
-            let operation_calls = Arc::clone(&operation_calls);
-            let release_receiver = Arc::clone(&release_receiver);
-            move |_: AttemptCancellationToken| {
-                if operation_calls.fetch_inc() == 0 {
-                    return Err(TestError("previous failure"));
+        let cancellation = RetryCancellationToken::new();
+        let operation_cancellation = cancellation.clone();
+        let operation_calls = Arc::new(Atomic::<usize>::new(0));
+        let failed_observer_calls = Arc::new(Atomic::<usize>::new(0));
+        let rule_calls = Arc::new(Atomic::<usize>::new(0));
+        let (release_sender, release_receiver) = mpsc::channel();
+        let release_receiver = Arc::new(Mutex::new(release_receiver));
+        let config = RetryConfig::<TestError>::builder()
+            .max_attempts(2)
+            .backoff(BackoffPolicy::immediate())
+            .observer(CountAttemptFailed {
+                calls: Arc::clone(&failed_observer_calls),
+            })
+            .rule({
+                let rule_calls = Arc::clone(&rule_calls);
+                move |_: &AttemptFailure<TestError>, _: &RetryContext| {
+                    rule_calls.fetch_inc();
+                    RetryDecision::Retry
                 }
-                operation_cancellation.cancel();
-                release_receiver
-                    .lock()
-                    .expect("release receiver lock should remain valid")
-                    .recv()
-                    .expect("test should release the detached worker");
-                Ok::<(), TestError>(())
-            }
-        })
-        .expect_err("a non-cooperative cancelled worker must remain visible");
-    release_sender
-        .send(())
-        .expect("detached test worker should receive its release");
+            })
+            .build()
+            .expect("valid config");
+        let error = WorkerRetry::new(&config)
+            .cancellation_grace(Duration::ZERO)
+            .cancellation_token(cancellation)
+            .run({
+                let operation_calls = Arc::clone(&operation_calls);
+                let release_receiver = Arc::clone(&release_receiver);
+                move |_: AttemptCancellationToken| {
+                    if operation_calls.fetch_inc() == 0 {
+                        return Err(TestError("previous failure"));
+                    }
+                    operation_cancellation.cancel();
+                    release_receiver
+                        .lock()
+                        .expect("release receiver lock should remain valid")
+                        .recv()
+                        .expect("test should release the detached worker");
+                    Ok::<(), TestError>(())
+                }
+            })
+            .expect_err("a non-cooperative cancelled worker must remain visible");
+        release_sender
+            .send(())
+            .expect("detached test worker should receive its release");
 
-    let RetryErrorReason::Infrastructure {
-        failure: RetryInfrastructureFailure::WorkerStillRunning { trigger },
-    } = error.reason()
-    else {
-        panic!("expected a worker-still-running infrastructure failure");
-    };
-    assert_eq!(*trigger, WorkerStopTrigger::Cancellation);
-    assert_eq!(
-        error.last_failure().and_then(AttemptFailure::as_error),
-        Some(&TestError("previous failure"))
-    );
-    assert_eq!(error.context().attempts(), 2);
-    assert_eq!(error.context().current_attempt().map(NonZeroU32::get), Some(2));
-    assert_eq!(operation_calls.load(), 2);
-    assert_eq!(failed_observer_calls.load(), 1);
-    assert_eq!(rule_calls.load(), 1);
-
+        let RetryErrorReason::Infrastructure {
+            failure: RetryInfrastructureFailure::WorkerStillRunning { trigger },
+        } = error.reason()
+        else {
+            panic!("expected a worker-still-running infrastructure failure");
+        };
+        assert_eq!(*trigger, WorkerStopTrigger::Cancellation);
+        assert_eq!(
+            error.last_failure().and_then(AttemptFailure::as_error),
+            Some(&TestError("previous failure"))
+        );
+        assert_eq!(error.context().attempts(), 2);
+        assert_eq!(error.context().current_attempt().map(NonZeroU32::get), Some(2));
+        assert_eq!(operation_calls.load(), 2);
+        assert_eq!(failed_observer_calls.load(), 1);
+        assert_eq!(rule_calls.load(), 1);
     });
 }
 
@@ -445,69 +443,68 @@ fn test_worker_cancellation_reports_still_running_with_cancellation_trigger() {
 #[test]
 fn test_worker_backoff_cancellation_wins_over_timer_completion() {
     run_worker_test(|| {
-    let cancellation = RetryCancellationToken::new();
-    let runner_cancellation = cancellation.clone();
-    let operation_calls = Arc::new(Atomic::<usize>::new(0));
-    let runner_operation_calls = Arc::clone(&operation_calls);
-    let (registered_sender, registered_receiver) = mpsc::channel();
-    let timer_state = Arc::new(PendingTimerState {
-        ready: Atomic::<bool>::new(false),
-        waker: Mutex::new(None),
-    });
-    let timer = Arc::new(PendingTimer {
-        clock: ManualMonotonicClock::new_shared(),
-        registered: registered_sender,
-        state: Arc::clone(&timer_state),
-    });
-    let (result_sender, result_receiver) = mpsc::channel();
-    let runner = thread::spawn(move || {
-        let delay = Duration::from_secs(4);
-        let retry_config = RetryConfig::<TestError>::builder()
-            .max_attempts(2)
-            .backoff(BackoffPolicy::fixed(Duration::from_secs(1)).prefer_retry_after())
-            .rule(move |_: &AttemptFailure<TestError>, _: &RetryContext| RetryDecision::RetryWithHint(delay))
-            .build()
-            .expect("valid config");
-        let result = WorkerRetry::new(&retry_config)
-            .timer(timer)
-            .cancellation_token(runner_cancellation)
-            .run(move |_: AttemptCancellationToken| {
-                runner_operation_calls.fetch_inc();
-                Err::<(), _>(TestError("backoff"))
-            });
-        result_sender
-            .send(result)
-            .expect("test should receive the retry result");
-    });
+        let cancellation = RetryCancellationToken::new();
+        let runner_cancellation = cancellation.clone();
+        let operation_calls = Arc::new(Atomic::<usize>::new(0));
+        let runner_operation_calls = Arc::clone(&operation_calls);
+        let (registered_sender, registered_receiver) = mpsc::channel();
+        let timer_state = Arc::new(PendingTimerState {
+            ready: Atomic::<bool>::new(false),
+            waker: Mutex::new(None),
+        });
+        let timer = Arc::new(PendingTimer {
+            clock: ManualMonotonicClock::new_shared(),
+            registered: registered_sender,
+            state: Arc::clone(&timer_state),
+        });
+        let (result_sender, result_receiver) = mpsc::channel();
+        let runner = thread::spawn(move || {
+            let delay = Duration::from_secs(4);
+            let retry_config = RetryConfig::<TestError>::builder()
+                .max_attempts(2)
+                .backoff(BackoffPolicy::fixed(Duration::from_secs(1)).prefer_retry_after())
+                .rule(move |_: &AttemptFailure<TestError>, _: &RetryContext| RetryDecision::RetryWithHint(delay))
+                .build()
+                .expect("valid config");
+            let result = WorkerRetry::new(&retry_config)
+                .timer(timer)
+                .cancellation_token(runner_cancellation)
+                .run(move |_: AttemptCancellationToken| {
+                    runner_operation_calls.fetch_inc();
+                    Err::<(), _>(TestError("backoff"))
+                });
+            result_sender
+                .send(result)
+                .expect("test should receive the retry result");
+        });
 
-    let registered = registered_receiver.recv_timeout(Duration::from_secs(2));
-    if registered.is_err() {
+        let registered = registered_receiver.recv_timeout(Duration::from_secs(2));
+        if registered.is_err() {
+            cancellation.cancel();
+            timer_state.complete();
+            panic!("worker backoff timer registration did not complete: {registered:?}");
+        }
         cancellation.cancel();
         timer_state.complete();
-        panic!("worker backoff timer registration did not complete: {registered:?}");
-    }
-    cancellation.cancel();
-    timer_state.complete();
-    let error = result_receiver
-        .recv_timeout(Duration::from_secs(2))
-        .expect("cancelled worker backoff result did not arrive before watchdog")
-        .expect_err("backoff cancellation must terminate the retry");
-    join_runner_before_watchdog(runner);
+        let error = result_receiver
+            .recv_timeout(Duration::from_secs(2))
+            .expect("cancelled worker backoff result did not arrive before watchdog")
+            .expect_err("backoff cancellation must terminate the retry");
+        join_runner_before_watchdog(runner);
 
-    let RetryErrorReason::Cancelled { phase } = error.reason() else {
-        panic!("expected a cancellation terminal");
-    };
-    assert_eq!(*phase, RetryCancellationPhase::Backoff);
-    assert_eq!(
-        error.last_failure().and_then(AttemptFailure::as_error),
-        Some(&TestError("backoff"))
-    );
-    assert_eq!(error.context().attempts(), 1);
-    assert_eq!(error.context().current_attempt(), None);
-    assert_eq!(error.context().next_delay(), Some(Duration::from_secs(4)));
-    assert_eq!(error.context().retry_after_hint(), Some(Duration::from_secs(4)));
-    assert_eq!(operation_calls.load(), 1);
-
+        let RetryErrorReason::Cancelled { phase } = error.reason() else {
+            panic!("expected a cancellation terminal");
+        };
+        assert_eq!(*phase, RetryCancellationPhase::Backoff);
+        assert_eq!(
+            error.last_failure().and_then(AttemptFailure::as_error),
+            Some(&TestError("backoff"))
+        );
+        assert_eq!(error.context().attempts(), 1);
+        assert_eq!(error.context().current_attempt(), None);
+        assert_eq!(error.context().next_delay(), Some(Duration::from_secs(4)));
+        assert_eq!(error.context().retry_after_hint(), Some(Duration::from_secs(4)));
+        assert_eq!(operation_calls.load(), 1);
     });
 }
 
@@ -515,40 +512,39 @@ fn test_worker_backoff_cancellation_wins_over_timer_completion() {
 #[test]
 fn test_worker_backoff_registration_cancellation_wins_over_timer_failure() {
     run_worker_test(|| {
-    let delay = Duration::from_secs(4);
-    let cancellation = RetryCancellationToken::new();
-    let registrations = Arc::new(Atomic::<usize>::new(0));
-    let timer = Arc::new(CancellingFailingTimer {
-        clock: ManualMonotonicClock::new_shared(),
-        cancellation: cancellation.clone(),
-        registrations: Arc::clone(&registrations),
-    });
-    let retry_config = RetryConfig::<TestError>::builder()
-        .max_attempts(2)
-        .backoff(BackoffPolicy::fixed(Duration::from_secs(1)).prefer_retry_after())
-        .rule(move |_: &AttemptFailure<TestError>, _: &RetryContext| RetryDecision::RetryWithHint(delay))
-        .build()
-        .expect("valid config");
-    let error = WorkerRetry::new(&retry_config)
-        .timer(timer)
-        .cancellation_token(cancellation)
-        .run(|_: AttemptCancellationToken| Err::<(), _>(TestError("registration")))
-        .expect_err("registration-time cancellation must stop the retry");
+        let delay = Duration::from_secs(4);
+        let cancellation = RetryCancellationToken::new();
+        let registrations = Arc::new(Atomic::<usize>::new(0));
+        let timer = Arc::new(CancellingFailingTimer {
+            clock: ManualMonotonicClock::new_shared(),
+            cancellation: cancellation.clone(),
+            registrations: Arc::clone(&registrations),
+        });
+        let retry_config = RetryConfig::<TestError>::builder()
+            .max_attempts(2)
+            .backoff(BackoffPolicy::fixed(Duration::from_secs(1)).prefer_retry_after())
+            .rule(move |_: &AttemptFailure<TestError>, _: &RetryContext| RetryDecision::RetryWithHint(delay))
+            .build()
+            .expect("valid config");
+        let error = WorkerRetry::new(&retry_config)
+            .timer(timer)
+            .cancellation_token(cancellation)
+            .run(|_: AttemptCancellationToken| Err::<(), _>(TestError("registration")))
+            .expect_err("registration-time cancellation must stop the retry");
 
-    assert_eq!(registrations.load(), 1);
-    let RetryErrorReason::Cancelled { phase } = error.reason() else {
-        panic!("expected a cancellation terminal");
-    };
-    assert_eq!(*phase, RetryCancellationPhase::Backoff);
-    assert_eq!(
-        error.last_failure().and_then(AttemptFailure::as_error),
-        Some(&TestError("registration"))
-    );
-    assert_eq!(error.context().attempts(), 1);
-    assert_eq!(error.context().current_attempt(), None);
-    assert_eq!(error.context().next_delay(), Some(delay));
-    assert_eq!(error.context().retry_after_hint(), Some(delay));
-
+        assert_eq!(registrations.load(), 1);
+        let RetryErrorReason::Cancelled { phase } = error.reason() else {
+            panic!("expected a cancellation terminal");
+        };
+        assert_eq!(*phase, RetryCancellationPhase::Backoff);
+        assert_eq!(
+            error.last_failure().and_then(AttemptFailure::as_error),
+            Some(&TestError("registration"))
+        );
+        assert_eq!(error.context().attempts(), 1);
+        assert_eq!(error.context().current_attempt(), None);
+        assert_eq!(error.context().next_delay(), Some(delay));
+        assert_eq!(error.context().retry_after_hint(), Some(delay));
     });
 }
 
@@ -556,8 +552,7 @@ fn test_worker_backoff_registration_cancellation_wins_over_timer_failure() {
 #[test]
 fn test_worker_still_running_retains_attempt_timeout_trigger() {
     run_worker_test(|| {
-    assert_blocked_worker_timeout_trigger(RetryTimeoutScope::Attempt, WorkerStopTrigger::AttemptTimeout);
-
+        assert_blocked_worker_timeout_trigger(RetryTimeoutScope::Attempt, WorkerStopTrigger::AttemptTimeout);
     });
 }
 
@@ -565,8 +560,7 @@ fn test_worker_still_running_retains_attempt_timeout_trigger() {
 #[test]
 fn test_worker_still_running_retains_flow_timeout_trigger() {
     run_worker_test(|| {
-    assert_blocked_worker_timeout_trigger(RetryTimeoutScope::Flow, WorkerStopTrigger::FlowTimeout);
-
+        assert_blocked_worker_timeout_trigger(RetryTimeoutScope::Flow, WorkerStopTrigger::FlowTimeout);
     });
 }
 

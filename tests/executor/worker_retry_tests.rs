@@ -436,49 +436,48 @@ fn test_worker_retry_matches_shared_infrastructure_and_timeout_matrix() {
 #[test]
 fn test_worker_retry_reports_still_running_with_active_scope() {
     run_worker_test(|| {
-    let (release_sender, release_receiver) = mpsc::channel();
-    let release_receiver = Arc::new(Mutex::new(release_receiver));
-    let clock = ManualMonotonicClock::new_shared();
-    let operation_clock = Arc::clone(&clock);
-    let config9 = RetryConfig::<TestError>::builder().build().expect("valid config");
-    let error = WorkerRetry::new(&config9)
-        .timer(clock.new_timer())
-        .hard_attempt_timeout(Duration::from_millis(1))
-        .cancellation_grace(Duration::from_millis(1))
-        .run({
-            let release_receiver = Arc::clone(&release_receiver);
-            move |_| {
-                operation_clock
-                    .advance(Duration::from_millis(1))
-                    .expect("expire admitted attempt");
-                release_receiver
-                    .lock()
-                    .expect("release receiver lock should remain valid")
-                    .recv()
-                    .expect("test should release the detached worker");
-                Ok::<_, TestError>(())
-            }
-        })
-        .expect_err("a non-cooperative worker must remain structurally visible");
-    release_sender
-        .send(())
-        .expect("detached test worker should still receive its release");
+        let (release_sender, release_receiver) = mpsc::channel();
+        let release_receiver = Arc::new(Mutex::new(release_receiver));
+        let clock = ManualMonotonicClock::new_shared();
+        let operation_clock = Arc::clone(&clock);
+        let config9 = RetryConfig::<TestError>::builder().build().expect("valid config");
+        let error = WorkerRetry::new(&config9)
+            .timer(clock.new_timer())
+            .hard_attempt_timeout(Duration::from_millis(1))
+            .cancellation_grace(Duration::from_millis(1))
+            .run({
+                let release_receiver = Arc::clone(&release_receiver);
+                move |_| {
+                    operation_clock
+                        .advance(Duration::from_millis(1))
+                        .expect("expire admitted attempt");
+                    release_receiver
+                        .lock()
+                        .expect("release receiver lock should remain valid")
+                        .recv()
+                        .expect("test should release the detached worker");
+                    Ok::<_, TestError>(())
+                }
+            })
+            .expect_err("a non-cooperative worker must remain structurally visible");
+        release_sender
+            .send(())
+            .expect("detached test worker should still receive its release");
 
-    let RetryErrorReason::Infrastructure {
-        failure: RetryInfrastructureFailure::WorkerStillRunning { trigger },
-    } = error.reason()
-    else {
-        panic!("expected a worker-still-running infrastructure failure");
-    };
-    assert_eq!(*trigger, WorkerStopTrigger::AttemptTimeout);
-    assert_eq!(error.last_failure(), None);
-    assert_eq!(error.context().attempts(), 1);
-    assert_eq!(error.context().current_attempt().map(NonZeroU32::get), Some(1));
-    assert_eq!(
-        error.context().current_hard_attempt_timeout(),
-        Some(Duration::from_millis(1))
-    );
-
+        let RetryErrorReason::Infrastructure {
+            failure: RetryInfrastructureFailure::WorkerStillRunning { trigger },
+        } = error.reason()
+        else {
+            panic!("expected a worker-still-running infrastructure failure");
+        };
+        assert_eq!(*trigger, WorkerStopTrigger::AttemptTimeout);
+        assert_eq!(error.last_failure(), None);
+        assert_eq!(error.context().attempts(), 1);
+        assert_eq!(error.context().current_attempt().map(NonZeroU32::get), Some(1));
+        assert_eq!(
+            error.context().current_hard_attempt_timeout(),
+            Some(Duration::from_millis(1))
+        );
     });
 }
 
@@ -576,37 +575,36 @@ fn test_worker_timeout_poll_failure_reaps_operation() {
 #[test]
 fn test_worker_timeout_poll_failure_retains_live_worker_trigger() {
     run_worker_test(|| {
-    let (release_sender, release_receiver) = mpsc::channel();
-    let release_receiver = Arc::new(Mutex::new(release_receiver));
-    let chain_config4 = RetryConfig::<TestError>::builder().build().expect("valid config");
-    let error = WorkerRetry::new(&chain_config4)
-        .hard_attempt_timeout(Duration::from_secs(1))
-        .cancellation_grace(Duration::ZERO)
-        .timer(Arc::new(FaultInjectingTimer::backend_unavailable(
-            TimerFailurePoint::Completion,
-            "attempt",
-            "offline",
-        )))
-        .run(move |_| {
-            release_receiver
-                .lock()
-                .expect("release lock")
-                .recv()
-                .expect("test releases worker");
-            Ok::<(), TestError>(())
-        })
-        .expect_err("uncooperative worker remains live");
-    release_sender.send(()).expect("release detached worker");
-    assert!(matches!(
-        error.reason(),
-        RetryErrorReason::Infrastructure {
-            failure: RetryInfrastructureFailure::WorkerStillRunning {
-                trigger: WorkerStopTrigger::TimerFailure
-            },
-            ..
-        }
-    ));
-    assert_eq!(error.context().attempts(), 1);
-
+        let (release_sender, release_receiver) = mpsc::channel();
+        let release_receiver = Arc::new(Mutex::new(release_receiver));
+        let chain_config4 = RetryConfig::<TestError>::builder().build().expect("valid config");
+        let error = WorkerRetry::new(&chain_config4)
+            .hard_attempt_timeout(Duration::from_secs(1))
+            .cancellation_grace(Duration::ZERO)
+            .timer(Arc::new(FaultInjectingTimer::backend_unavailable(
+                TimerFailurePoint::Completion,
+                "attempt",
+                "offline",
+            )))
+            .run(move |_| {
+                release_receiver
+                    .lock()
+                    .expect("release lock")
+                    .recv()
+                    .expect("test releases worker");
+                Ok::<(), TestError>(())
+            })
+            .expect_err("uncooperative worker remains live");
+        release_sender.send(()).expect("release detached worker");
+        assert!(matches!(
+            error.reason(),
+            RetryErrorReason::Infrastructure {
+                failure: RetryInfrastructureFailure::WorkerStillRunning {
+                    trigger: WorkerStopTrigger::TimerFailure
+                },
+                ..
+            }
+        ));
+        assert_eq!(error.context().attempts(), 1);
     });
 }

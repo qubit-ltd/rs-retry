@@ -53,10 +53,7 @@ fn test_prefer_hint_only_samples_jittered_hint_for_full_and_bounded_jitter() {
     let base = Duration::from_millis(100);
     let hint = Duration::from_millis(200);
     for (policy, expected) in [
-        (
-            BackoffPolicy::fixed(base).with_full_jitter(),
-            Duration::from_millis(50),
-        ),
+        (BackoffPolicy::fixed(base).with_full_jitter(), Duration::from_millis(50)),
         (
             BackoffPolicy::fixed(base)
                 .with_bounded_jitter(0.25)
@@ -70,7 +67,10 @@ fn test_prefer_hint_only_samples_jittered_hint_for_full_and_bounded_jitter() {
         assert_eq!(state.next(BackoffRequest::hint(hint)).effective_delay(), hint);
         assert_eq!(random.calls(), 0);
 
-        assert_eq!(state.next(BackoffRequest::jittered_hint(hint)).effective_delay(), expected);
+        assert_eq!(
+            state.next(BackoffRequest::jittered_hint(hint)).effective_delay(),
+            expected
+        );
         assert_eq!(random.calls(), 1);
     }
 }

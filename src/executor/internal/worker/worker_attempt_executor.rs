@@ -390,6 +390,19 @@ fn observe_worker_exit<E>(
 
 /// Observes worker exit against a precomputed deadline, or without a bound
 /// if it is absent.
+///
+/// # Type Parameters
+/// - `E`: Application error carried by events discarded during cleanup.
+///
+/// # Parameters
+/// - `receiver`: Event channel supplying join proof.
+/// - `deadline`: Optional real-time bound for observing worker exit.
+///
+/// # Returns
+/// True if joined, false if the deadline expires before join proof.
+///
+/// # Errors
+/// Returns channel disconnection if no join proof was received.
 fn observe_worker_exit_with_deadline<E>(
     receiver: &mpsc::Receiver<WorkerEvent<E>>,
     deadline: Option<Instant>,
@@ -415,10 +428,22 @@ fn observe_worker_exit_with_deadline<E>(
     }
 }
 
-/// Drains queued worker events after grace expiry, preserving any queued join proof.
-fn drain_ready_worker_exit<E>(
-    receiver: &mpsc::Receiver<WorkerEvent<E>>,
-) -> Result<bool, mpsc::RecvError> {
+/// Drains queued worker events after grace expiry, preserving any queued join
+/// proof.
+///
+/// # Type Parameters
+/// - `E`: Application error carried by events discarded during cleanup.
+///
+/// # Parameters
+/// - `receiver`: Event channel to drain without blocking.
+///
+/// # Returns
+/// True if a join proof was queued; otherwise false.
+///
+/// # Errors
+/// Returns channel disconnection if the sender is gone and no join proof was
+/// received.
+fn drain_ready_worker_exit<E>(receiver: &mpsc::Receiver<WorkerEvent<E>>) -> Result<bool, mpsc::RecvError> {
     loop {
         match receiver.try_recv() {
             Ok(WorkerEvent::Joined(_)) => return Ok(true),
@@ -438,12 +463,12 @@ mod tests {
     use std::time::Instant;
 
     use super::FAIL_REAPER_SPAWN;
+    use super::WorkerEvent;
+    use super::WorkerWake;
     use super::observe_worker_exit;
     use super::observe_worker_exit_with_deadline;
     use super::stop_worker;
     use super::wait_for_worker;
-    use super::WorkerEvent;
-    use super::WorkerWake;
     use crate::AttemptCancellationToken;
     use crate::AttemptFailure;
     use crate::RetryCancellationToken;
@@ -600,13 +625,19 @@ mod tests {
 
         let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
         sender.send(WorkerEvent::Joined(Ok(()))).expect("receiver alive");
-        assert_eq!(observe_worker_exit_with_deadline(&receiver, expired_deadline()), Ok(true));
+        assert_eq!(
+            observe_worker_exit_with_deadline(&receiver, expired_deadline()),
+            Ok(true)
+        );
 
         let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
         sender.send(WorkerEvent::Completed(Ok(()))).expect("receiver alive");
         sender.send(WorkerEvent::Wake).expect("receiver alive");
         sender.send(WorkerEvent::Joined(Ok(()))).expect("receiver alive");
-        assert_eq!(observe_worker_exit_with_deadline(&receiver, expired_deadline()), Ok(true));
+        assert_eq!(
+            observe_worker_exit_with_deadline(&receiver, expired_deadline()),
+            Ok(true)
+        );
 
         let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
         drop(sender);
@@ -647,10 +678,16 @@ mod tests {
 
         let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
         sender.send(WorkerEvent::Wake).expect("receiver alive");
-        assert_eq!(observe_worker_exit(&receiver, Duration::from_nanos(1), false), Ok(false));
+        assert_eq!(
+            observe_worker_exit(&receiver, Duration::from_nanos(1), false),
+            Ok(false)
+        );
 
         let (_sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
-        assert_eq!(observe_worker_exit(&receiver, Duration::from_nanos(1), false), Ok(false));
+        assert_eq!(
+            observe_worker_exit(&receiver, Duration::from_nanos(1), false),
+            Ok(false)
+        );
     }
 
     /// Disconnection during any grace mode is infrastructure failure, never

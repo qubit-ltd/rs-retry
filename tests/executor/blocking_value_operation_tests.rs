@@ -70,54 +70,53 @@ impl Drop for DropTrackedValue {
 #[test]
 fn test_worker_discards_timed_out_value_before_retry() {
     run_worker_test(|| {
-    let clock = ManualMonotonicClock::new_shared();
-    let dropped = Arc::new(Atomic::new(false));
-    let calls = Arc::new(Atomic::<usize>::new(0));
-    let observed_drop = Arc::clone(&dropped);
-    let config = RetryConfig::<()>::builder()
-        .max_attempts(2)
-        .backoff(BackoffPolicy::immediate())
-        .observer(move |failure: &AttemptFailure<()>, _: &RetryContext| {
-            if matches!(failure, AttemptFailure::TimedOut { .. }) {
-                assert!(observed_drop.load());
-            }
-        })
-        .rule(|failure: &AttemptFailure<()>, _: &RetryContext| {
-            if matches!(failure, AttemptFailure::TimedOut { .. }) {
-                RetryDecision::Retry
-            } else {
-                RetryDecision::Abort
-            }
-        })
-        .build()
-        .expect("valid config");
-    let operation_clock = Arc::clone(&clock);
-    let operation_dropped = Arc::clone(&dropped);
-    let operation_calls = Arc::clone(&calls);
-    let result = WorkerRetry::new(&config)
-        .timer(clock.new_timer())
-        .hard_attempt_timeout(Duration::from_secs(1))
-        .cancellation_grace(Duration::from_secs(5))
-        .run(move |token: AttemptCancellationToken| {
-            let first = operation_calls.fetch_inc() == 0;
-            if first {
-                operation_clock.advance(Duration::from_secs(1)).expect("expire attempt");
-                let watchdog_fired = Atomic::new(false);
-                wait_for_cancellation(&token, &watchdog_fired);
-                assert!(!watchdog_fired.load(), "worker cancellation watchdog fired");
-            } else {
-                assert!(operation_dropped.load());
-            }
-            Ok::<_, ()>(DropTrackedValue {
-                dropped: Arc::clone(&operation_dropped),
-                mark_on_drop: first,
+        let clock = ManualMonotonicClock::new_shared();
+        let dropped = Arc::new(Atomic::new(false));
+        let calls = Arc::new(Atomic::<usize>::new(0));
+        let observed_drop = Arc::clone(&dropped);
+        let config = RetryConfig::<()>::builder()
+            .max_attempts(2)
+            .backoff(BackoffPolicy::immediate())
+            .observer(move |failure: &AttemptFailure<()>, _: &RetryContext| {
+                if matches!(failure, AttemptFailure::TimedOut { .. }) {
+                    assert!(observed_drop.load());
+                }
             })
-        })
-        .expect("second attempt succeeds after releasing the first value");
-    assert!(dropped.load());
-    assert_eq!(calls.load(), 2);
-    assert_eq!(result.context().attempts(), 2);
-
+            .rule(|failure: &AttemptFailure<()>, _: &RetryContext| {
+                if matches!(failure, AttemptFailure::TimedOut { .. }) {
+                    RetryDecision::Retry
+                } else {
+                    RetryDecision::Abort
+                }
+            })
+            .build()
+            .expect("valid config");
+        let operation_clock = Arc::clone(&clock);
+        let operation_dropped = Arc::clone(&dropped);
+        let operation_calls = Arc::clone(&calls);
+        let result = WorkerRetry::new(&config)
+            .timer(clock.new_timer())
+            .hard_attempt_timeout(Duration::from_secs(1))
+            .cancellation_grace(Duration::from_secs(5))
+            .run(move |token: AttemptCancellationToken| {
+                let first = operation_calls.fetch_inc() == 0;
+                if first {
+                    operation_clock.advance(Duration::from_secs(1)).expect("expire attempt");
+                    let watchdog_fired = Atomic::new(false);
+                    wait_for_cancellation(&token, &watchdog_fired);
+                    assert!(!watchdog_fired.load(), "worker cancellation watchdog fired");
+                } else {
+                    assert!(operation_dropped.load());
+                }
+                Ok::<_, ()>(DropTrackedValue {
+                    dropped: Arc::clone(&operation_dropped),
+                    mark_on_drop: first,
+                })
+            })
+            .expect("second attempt succeeds after releasing the first value");
+        assert!(dropped.load());
+        assert_eq!(calls.load(), 2);
+        assert_eq!(result.context().attempts(), 2);
     });
 }
 
