@@ -6,7 +6,6 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 use qubit_atomic::Atomic;
-
 use qubit_retry::BackoffPolicy;
 use qubit_retry::Retry;
 use qubit_retry::RetryConfig;

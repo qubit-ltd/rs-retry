@@ -7,7 +7,6 @@
 // =============================================================================
 //! Public cancellation-waker ownership behavior.
 
-use qubit_atomic::Atomic;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -16,6 +15,7 @@ use std::task::Poll;
 use std::task::Wake;
 use std::task::Waker;
 
+use qubit_atomic::Atomic;
 use qubit_retry::RetryCancellationToken;
 
 #[derive(Default)]

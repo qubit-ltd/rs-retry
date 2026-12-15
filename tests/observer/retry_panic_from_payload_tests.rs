@@ -12,7 +12,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use qubit_atomic::Atomic;
-
 use qubit_retry::AttemptFailure;
 use qubit_retry::BackoffPolicy;
 use qubit_retry::BackoffStep;

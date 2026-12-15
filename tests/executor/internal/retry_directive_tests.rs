@@ -12,7 +12,6 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use qubit_atomic::Atomic;
-
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;
 use qubit_retry::AttemptFailure;

@@ -72,7 +72,6 @@ mod asynchronous {
     use std::time::Duration;
 
     use qubit_atomic::Atomic;
-
     use qubit_clock::test_util::FaultInjectingTimer;
     use qubit_clock::test_util::TimerFailurePoint;
     use qubit_retry::AttemptFailure;

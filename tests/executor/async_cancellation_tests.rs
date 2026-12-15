@@ -7,8 +7,6 @@
 // =============================================================================
 
 #[cfg(feature = "tokio")]
-use qubit_atomic::Atomic;
-#[cfg(feature = "tokio")]
 use std::future;
 #[cfg(feature = "tokio")]
 use std::future::Future;
@@ -25,6 +23,8 @@ use std::task::Waker;
 #[cfg(feature = "tokio")]
 use std::time::Duration;
 
+#[cfg(feature = "tokio")]
+use qubit_atomic::Atomic;
 #[cfg(feature = "tokio")]
 use qubit_clock::ManualMonotonicClock;
 #[cfg(feature = "tokio")]

@@ -6,7 +6,6 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::Atomic;
 use std::future::Future;
 use std::mem::ManuallyDrop;
 use std::pin::Pin;
@@ -21,6 +20,7 @@ use std::task::Waker;
 use std::thread;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_retry::RetryCancellationToken;
 
 /// Counts calls made through an associated [`Waker`].

@@ -12,7 +12,6 @@ use std::time::Duration;
 use std::time::Instant;
 
 use qubit_atomic::Atomic;
-
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;
 use qubit_retry::AttemptCancellationToken;

@@ -9,7 +9,6 @@
 use std::sync::Arc;
 
 use qubit_atomic::Atomic;
-
 use qubit_retry::AttemptFailure;
 use qubit_retry::Retry;
 use qubit_retry::RetryConfig;

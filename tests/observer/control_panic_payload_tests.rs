@@ -11,7 +11,6 @@ use std::panic::panic_any;
 use std::sync::Arc;
 
 use qubit_atomic::Atomic;
-
 use qubit_retry::AttemptFailure;
 use qubit_retry::BackoffStep;
 use qubit_retry::Retry;

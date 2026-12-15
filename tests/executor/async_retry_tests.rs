@@ -7,7 +7,6 @@
 // =============================================================================
 //! Public behavior tests for the runtime-independent async retry facade.
 
-use qubit_atomic::Atomic;
 use std::cell::Cell;
 use std::future::Future;
 use std::pin::pin;
@@ -21,6 +20,7 @@ use std::task::Waker;
 use std::time::Duration;
 use std::time::Instant;
 
+use qubit_atomic::Atomic;
 use qubit_clock::test_util::FaultInjectingTimer;
 use qubit_clock::test_util::TimerFailurePoint;
 use qubit_retry::AsyncRetry;
