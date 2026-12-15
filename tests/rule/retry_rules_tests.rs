@@ -8,8 +8,8 @@
 
 use std::panic::panic_any;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+
+use qubit_atomic::Atomic;
 
 use qubit_retry::AttemptFailure;
 use qubit_retry::Retry;
@@ -51,7 +51,7 @@ fn test_retry_rules_preserve_each_panic_payload() {
         (2_u8, RetryPanic::NonString),
     ];
     for (payload, expected) in cases {
-        let later_calls = Arc::new(AtomicUsize::new(0));
+        let later_calls = Arc::new(Atomic::<usize>::new(0));
         let retry = RetryConfig::<()>::builder()
             .rule(move |_: &AttemptFailure<()>, _: &RetryContext| match payload {
                 0 => panic!("static panic"),
@@ -61,7 +61,7 @@ fn test_retry_rules_preserve_each_panic_payload() {
             .rule({
                 let later_calls = Arc::clone(&later_calls);
                 move |_: &AttemptFailure<()>, _: &RetryContext| {
-                    later_calls.fetch_add(1, Ordering::SeqCst);
+                    later_calls.fetch_inc();
                     RetryDecision::UseDefault
                 }
             })
@@ -76,6 +76,6 @@ fn test_retry_rules_preserve_each_panic_payload() {
         assert_eq!(callback.callback(), RetryCallbackKind::Rule);
         assert_eq!(callback.phase(), RetryCallbackPhase::RuleDecision);
         assert_eq!(callback.panic(), &expected);
-        assert_eq!(later_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(later_calls.load(), 0);
     }
 }

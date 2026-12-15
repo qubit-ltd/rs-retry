@@ -69,9 +69,9 @@ fn test_metadata_split_preserves_completion_diagnostics() {
 mod asynchronous {
     use std::future;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::time::Duration;
+
+    use qubit_atomic::Atomic;
 
     use qubit_clock::test_util::FaultInjectingTimer;
     use qubit_clock::test_util::TimerFailurePoint;
@@ -118,11 +118,11 @@ mod asynchronous {
             .build()
             .expect("valid config");
         let token = RetryCancellationToken::new();
-        let calls = AtomicUsize::new(0);
+        let calls = Atomic::<usize>::new(0);
         let error = TokioRetry::new(&config)
             .cancellation_token(token.clone())
             .run(|| {
-                let first = calls.fetch_add(1, Ordering::SeqCst) == 0;
+                let first = calls.fetch_inc() == 0;
                 let operation_token = token.clone();
                 async move {
                     if first {

@@ -7,8 +7,8 @@
 // =============================================================================
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+
+use qubit_atomic::Atomic;
 
 use qubit_retry::AttemptFailure;
 use qubit_retry::Retry;
@@ -30,14 +30,14 @@ fn test_first_rule_wins_and_failure_kind_is_stable() {
             RetryDecision::Retry
         }
     }
-    struct AbortRule(Arc<AtomicUsize>);
+    struct AbortRule(Arc<Atomic<usize>>);
     impl RetryRule<UnitTestError> for AbortRule {
         fn decide(&self, _: &AttemptFailure<UnitTestError>, _: &RetryContext) -> RetryDecision {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.fetch_inc();
             RetryDecision::Abort
         }
     }
-    let later_calls = Arc::new(AtomicUsize::new(0));
+    let later_calls = Arc::new(Atomic::<usize>::new(0));
     let policy = RetryPolicy::builder().max_attempts(1).build().unwrap();
     let retry = RetryConfig::<UnitTestError>::builder()
         .policy(policy)
@@ -56,7 +56,7 @@ fn test_first_rule_wins_and_failure_kind_is_stable() {
         error.last_failure(),
         Some(AttemptFailure::Error(UnitTestError))
     ));
-    assert_eq!(later_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(later_calls.load(), 0);
 
     let calibration = RetryConfig::<UnitTestError>::builder()
         .rule(AbortRule(Arc::clone(&later_calls)))
@@ -66,5 +66,5 @@ fn test_first_rule_wins_and_failure_kind_is_stable() {
         .run::<(), _>(|| Err(UnitTestError))
         .expect_err("the first abort rule stops the flow");
     assert!(matches!(calibration_error.reason(), RetryErrorReason::Aborted));
-    assert_eq!(later_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(later_calls.load(), 1);
 }

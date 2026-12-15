@@ -8,8 +8,8 @@
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
-use std::sync::atomic::Ordering;
+
+use qubit_atomic::Atomic;
 
 use qubit_retry::AttemptFailure;
 use qubit_retry::BackoffPolicy;
@@ -28,24 +28,24 @@ use crate::support::TestError;
 
 #[derive(Default)]
 struct LifecycleCounts {
-    started: AtomicU32,
-    failed: AtomicU32,
-    scheduled: AtomicU32,
+    started: Atomic<u32>,
+    failed: Atomic<u32>,
+    scheduled: Atomic<u32>,
 }
 
 struct RecordingObserver(Arc<LifecycleCounts>);
 
 impl RetryObserver<TestError> for RecordingObserver {
     fn on_before_attempt(&self, _context: &RetryContext) {
-        self.0.started.fetch_add(1, Ordering::SeqCst);
+        self.0.started.fetch_inc();
     }
 
     fn on_attempt_failed(&self, _failure: &AttemptFailure<TestError>, _context: &RetryContext) {
-        self.0.failed.fetch_add(1, Ordering::SeqCst);
+        self.0.failed.fetch_inc();
     }
 
     fn on_retry_scheduled(&self, _backoff: &BackoffStep, _context: &RetryContext) {
-        self.0.scheduled.fetch_add(1, Ordering::SeqCst);
+        self.0.scheduled.fetch_inc();
     }
 }
 
@@ -83,7 +83,7 @@ fn test_observers_and_rules_cover_current_lifecycle() {
     assert_eq!(observer_error.last_failure(), None);
     assert_eq!(observer_error.context().attempts(), 0);
     assert_eq!(observer_error.context().current_attempt().map(NonZeroU32::get), Some(1));
-    assert_eq!(counts.started.load(Ordering::SeqCst), 0);
+    assert_eq!(counts.started.load(), 0);
 
     let config2 = RetryConfig::<TestError>::builder()
         .policy(policy)
@@ -105,7 +105,7 @@ fn test_observers_and_rules_cover_current_lifecycle() {
         rule_error.last_failure(),
         Some(&AttemptFailure::Error(TestError("retry")))
     );
-    assert_eq!(counts.failed.load(Ordering::SeqCst), 1);
-    assert_eq!(counts.scheduled.load(Ordering::SeqCst), 0);
+    assert_eq!(counts.failed.load(), 1);
+    assert_eq!(counts.scheduled.load(), 0);
     assert_eq!(rule_error.context().current_attempt().map(NonZeroU32::get), Some(1));
 }

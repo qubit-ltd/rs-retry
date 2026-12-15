@@ -17,12 +17,12 @@ use std::ptr;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
 use std::time::Duration;
+
+use qubit_atomic::Atomic;
 
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;
@@ -104,7 +104,7 @@ struct CompletionObserver {
     scenario: CompletionScenario,
     records: Arc<Mutex<Vec<CompletionRecord>>>,
     clock: Arc<ManualMonotonicClock>,
-    started_calls: Arc<AtomicUsize>,
+    started_calls: Arc<Atomic<usize>>,
     cancellation: RetryCancellationToken,
 }
 
@@ -129,7 +129,7 @@ impl CompletionObserver {
 
 impl RetryObserver<TestError> for CompletionObserver {
     fn on_before_attempt(&self, _context: &RetryContext) {
-        self.started_calls.fetch_add(1, Ordering::SeqCst);
+        self.started_calls.fetch_inc();
         if self.index == 0 {
             assert_ne!(self.scenario, CompletionScenario::StartedPanic, "control panic");
         }
@@ -182,8 +182,8 @@ enum CompletionFacade {
 async fn assert_completion_case(facade: CompletionFacade, scenario: CompletionScenario, panic_on_completion: bool) {
     let clock = ManualMonotonicClock::new_shared();
     let records = Arc::new(Mutex::new(Vec::new()));
-    let started_calls = Arc::new(AtomicUsize::new(0));
-    let operation_calls = Arc::new(AtomicUsize::new(0));
+    let started_calls = Arc::new(Atomic::<usize>::new(0));
+    let operation_calls = Arc::new(Atomic::<usize>::new(0));
     let cancellation = RetryCancellationToken::new();
     if scenario == CompletionScenario::CancelledBeforeAttempt {
         cancellation.cancel();
@@ -239,7 +239,7 @@ async fn assert_completion_case(facade: CompletionFacade, scenario: CompletionSc
     let operation = {
         let operation_calls = Arc::clone(&operation_calls);
         move || {
-            operation_calls.fetch_add(1, Ordering::SeqCst);
+            operation_calls.fetch_inc();
             if scenario == CompletionScenario::Success {
                 Ok(42)
             } else {
@@ -377,9 +377,9 @@ async fn assert_completion_case(facade: CompletionFacade, scenario: CompletionSc
             )
         }
     };
-    assert_eq!(operation_calls.load(Ordering::SeqCst), context.attempts() as usize);
+    assert_eq!(operation_calls.load(), context.attempts() as usize);
     if scenario == CompletionScenario::StartedPanic {
-        assert_eq!(started_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(started_calls.load(), 1);
     }
     for (index, failure) in failures.iter().enumerate() {
         assert_eq!(failure.callback(), RetryCallbackKind::Observer);
@@ -492,22 +492,22 @@ async fn test_completion_async_preserves_borrowed_non_send_future() {
 }
 
 /// Counts completion callbacks without observing control callbacks.
-struct CompletionCounter(Arc<AtomicUsize>);
+struct CompletionCounter(Arc<Atomic<usize>>);
 
 impl RetryObserver<TestError> for CompletionCounter {
     fn on_success(&self, _context: &RetryContext) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.fetch_inc();
     }
 
     fn on_terminal_failure(&self, _failure: &RetryErrorReason, _context: &RetryContext) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.fetch_inc();
     }
 }
 
 /// Operation panics propagate from sync without synthesizing a Result.
 #[test]
 fn test_completion_sync_operation_panic_does_not_notify() {
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let retry = RetryConfig::<TestError>::builder()
         .observer(CompletionCounter(Arc::clone(&calls)))
         .build()
@@ -516,38 +516,38 @@ fn test_completion_sync_operation_panic_does_not_notify() {
         let _ = Retry::new(&retry).run(|| -> Result<(), TestError> { panic!("operation panic") });
     }));
     assert!(panic.is_err());
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(calls.load(), 0);
 }
 
 /// A started async operation remains unobserved when its future is dropped.
 #[cfg(feature = "tokio")]
 #[tokio::test]
 async fn test_completion_dropped_async_future_does_not_notify() {
-    let calls = Arc::new(AtomicUsize::new(0));
-    let operation_calls = AtomicUsize::new(0);
+    let calls = Arc::new(Atomic::<usize>::new(0));
+    let operation_calls = Atomic::<usize>::new(0);
     let retry = RetryConfig::<TestError>::builder()
         .observer(CompletionCounter(Arc::clone(&calls)))
         .build()
         .expect("valid config");
     let executor = TokioRetry::new(&retry);
     let mut future = Box::pin(executor.run(|| {
-        operation_calls.fetch_add(1, Ordering::SeqCst);
+        operation_calls.fetch_inc();
         future::pending::<Result<(), TestError>>()
     }));
     assert!(matches!(
         future.as_mut().poll(&mut Context::from_waker(Waker::noop())),
         Poll::Pending
     ));
-    assert_eq!(operation_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(operation_calls.load(), 1);
     drop(future);
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(calls.load(), 0);
 }
 
 /// Async operation panics propagate without synthesizing a terminal Result.
 #[cfg(feature = "tokio")]
 #[tokio::test]
 async fn test_completion_async_operation_panic_does_not_notify() {
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let retry = RetryConfig::<TestError>::builder()
         .observer(CompletionCounter(Arc::clone(&calls)))
         .build()
@@ -563,7 +563,7 @@ async fn test_completion_async_operation_panic_does_not_notify() {
     }));
     assert!(panic.is_err());
     drop(future);
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(calls.load(), 0);
 }
 
 /// Panics at either completion boundary to exercise consuming result methods.
@@ -624,13 +624,13 @@ fn test_completion_result_consumers_preserve_or_explicitly_discard_diagnostics()
 
 /// Non-string panic payload whose destructor raises another panic payload.
 struct CompletionDropPanicPayload {
-    drops: Arc<AtomicUsize>,
+    drops: Arc<Atomic<usize>>,
     recursive: bool,
 }
 
 impl Drop for CompletionDropPanicPayload {
     fn drop(&mut self) {
-        self.drops.fetch_add(1, Ordering::SeqCst);
+        self.drops.fetch_inc();
         if self.recursive {
             panic_any(Self {
                 drops: Arc::clone(&self.drops),
@@ -643,7 +643,7 @@ impl Drop for CompletionDropPanicPayload {
 
 /// Observer that panics with a payload carrying a panicking destructor.
 struct CompletionDropPanicObserver {
-    drops: Arc<AtomicUsize>,
+    drops: Arc<Atomic<usize>>,
     recursive: bool,
 }
 
@@ -680,8 +680,8 @@ async fn test_completion_payload_drop_panic_preserves_result_and_later_observers
     ] {
         for successful in [true, false] {
             for recursive in [false, true] {
-                let drops = Arc::new(AtomicUsize::new(0));
-                let calls = Arc::new(AtomicUsize::new(0));
+                let drops = Arc::new(Atomic::<usize>::new(0));
+                let calls = Arc::new(Atomic::<usize>::new(0));
                 let clock = ManualMonotonicClock::new_shared();
                 let retry = RetryConfig::<TestError>::builder()
                     .max_attempts(1)
@@ -764,8 +764,8 @@ async fn test_completion_payload_drop_panic_preserves_result_and_later_observers
                 assert_eq!(failures[0].index(), 0);
                 assert_eq!(failures[0].phase(), phase);
                 assert_eq!(failures[0].panic(), &RetryPanic::NonString);
-                assert_eq!(drops.load(Ordering::SeqCst), 1);
-                assert_eq!(calls.load(Ordering::SeqCst), 1);
+                assert_eq!(drops.load(), 1);
+                assert_eq!(calls.load(), 1);
             }
         }
     }

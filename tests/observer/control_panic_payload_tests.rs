@@ -9,8 +9,8 @@
 
 use std::panic::panic_any;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+
+use qubit_atomic::Atomic;
 
 use qubit_retry::AttemptFailure;
 use qubit_retry::BackoffStep;
@@ -30,13 +30,13 @@ use qubit_retry::TokioRetry;
 use qubit_retry::WorkerRetry;
 
 struct DropPanicPayload {
-    drops: Arc<AtomicUsize>,
+    drops: Arc<Atomic<usize>>,
     recursive: bool,
 }
 
 impl Drop for DropPanicPayload {
     fn drop(&mut self) {
-        self.drops.fetch_add(1, Ordering::SeqCst);
+        self.drops.fetch_inc();
         if self.recursive {
             panic_any(Self {
                 drops: Arc::clone(&self.drops),
@@ -49,7 +49,7 @@ impl Drop for DropPanicPayload {
 
 struct PayloadObserver {
     target: RetryCallbackPhase,
-    drops: Arc<AtomicUsize>,
+    drops: Arc<Atomic<usize>>,
     recursive: bool,
 }
 
@@ -84,14 +84,14 @@ impl RetryObserver<&'static str> for Noop {}
 
 struct LaterObserver {
     target: RetryCallbackPhase,
-    controls: Arc<AtomicUsize>,
-    completed: Arc<AtomicUsize>,
+    controls: Arc<Atomic<usize>>,
+    completed: Arc<Atomic<usize>>,
 }
 
 impl LaterObserver {
     fn record(&self, phase: RetryCallbackPhase) {
         if self.target == phase {
-            self.controls.fetch_add(1, Ordering::SeqCst);
+            self.controls.fetch_inc();
         }
     }
 }
@@ -110,7 +110,7 @@ impl RetryObserver<&'static str> for LaterObserver {
     }
 
     fn on_terminal_failure(&self, _: &RetryErrorReason, _: &RetryContext) {
-        self.completed.fetch_add(1, Ordering::SeqCst);
+        self.completed.fetch_inc();
     }
 }
 
@@ -137,9 +137,9 @@ async fn run_matrix(recursive: bool) {
             RetryCallbackPhase::RuleDecision,
             RetryCallbackPhase::RetryScheduled,
         ] {
-            let drops = Arc::new(AtomicUsize::new(0));
-            let later = Arc::new(AtomicUsize::new(0));
-            let completed = Arc::new(AtomicUsize::new(0));
+            let drops = Arc::new(Atomic::<usize>::new(0));
+            let later = Arc::new(Atomic::<usize>::new(0));
+            let completed = Arc::new(Atomic::<usize>::new(0));
             let rule_drops = Arc::clone(&drops);
             let later_rule = Arc::clone(&later);
             let retry = RetryConfig::<&'static str>::builder()
@@ -166,7 +166,7 @@ async fn run_matrix(recursive: bool) {
                     RetryDecision::Retry
                 })
                 .rule(move |_: &AttemptFailure<&'static str>, _: &RetryContext| {
-                    later_rule.fetch_add(1, Ordering::SeqCst);
+                    later_rule.fetch_inc();
                     RetryDecision::Retry
                 })
                 .build()
@@ -193,9 +193,9 @@ async fn run_matrix(recursive: bool) {
                     RetryCallbackKind::Observer
                 }
             );
-            assert_eq!(drops.load(Ordering::SeqCst), 1);
-            assert_eq!(later.load(Ordering::SeqCst), 0);
-            assert_eq!(completed.load(Ordering::SeqCst), 1);
+            assert_eq!(drops.load(), 1);
+            assert_eq!(later.load(), 0);
+            assert_eq!(completed.load(), 1);
             if phase == RetryCallbackPhase::BeforeAttempt {
                 assert_eq!(error.context().attempts(), 0);
                 assert!(error.last_error().is_none());

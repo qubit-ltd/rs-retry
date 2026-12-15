@@ -9,9 +9,9 @@
 
 use std::panic::panic_any;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
+
+use qubit_atomic::Atomic;
 
 use qubit_retry::AttemptFailure;
 use qubit_retry::BackoffPolicy;
@@ -87,33 +87,33 @@ impl RetryObserver<TestError> for PanickingObserver {
 
 struct CountingObserver {
     phase: RetryCallbackPhase,
-    calls: Arc<AtomicUsize>,
+    calls: Arc<Atomic<usize>>,
 }
 
-struct CountedPayload(Arc<AtomicUsize>);
+struct CountedPayload(Arc<Atomic<usize>>);
 
 impl Drop for CountedPayload {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.fetch_inc();
     }
 }
 
 impl RetryObserver<TestError> for CountingObserver {
     fn on_before_attempt(&self, _context: &RetryContext) {
         if self.phase == RetryCallbackPhase::BeforeAttempt {
-            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.calls.fetch_inc();
         }
     }
 
     fn on_attempt_failed(&self, _failure: &AttemptFailure<TestError>, _context: &RetryContext) {
         if self.phase == RetryCallbackPhase::AttemptFailed {
-            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.calls.fetch_inc();
         }
     }
 
     fn on_retry_scheduled(&self, _backoff: &BackoffStep, _context: &RetryContext) {
         if self.phase == RetryCallbackPhase::RetryScheduled {
-            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.calls.fetch_inc();
         }
     }
 }
@@ -142,7 +142,7 @@ fn test_retry_panic_from_payload_stops_later_callbacks_for_each_case() {
         (RetryCallbackPhase::RetryScheduled, PanicPayload::NonString),
     ];
     for (phase, payload) in cases {
-        let later_calls = Arc::new(AtomicUsize::new(0));
+        let later_calls = Arc::new(Atomic::<usize>::new(0));
         let retry = RetryConfig::<TestError>::builder()
             .policy(two_attempt_policy())
             .observer(NoopObserver)
@@ -164,17 +164,13 @@ fn test_retry_panic_from_payload_stops_later_callbacks_for_each_case() {
         assert_eq!(callback.index(), 1);
         assert_eq!(callback.phase(), phase);
         assert_eq!(callback.panic(), &payload.expected());
-        assert_eq!(
-            later_calls.load(Ordering::SeqCst),
-            0,
-            "later callback ran after panic in {phase:?}"
-        );
+        assert_eq!(later_calls.load(), 0, "later callback ran after panic in {phase:?}");
     }
 }
 
 #[test]
 fn test_control_payload_normal_drop_is_not_leaked() {
-    let drops = Arc::new(AtomicUsize::new(0));
+    let drops = Arc::new(Atomic::<usize>::new(0));
     let captured = Arc::clone(&drops);
     let retry = RetryConfig::<&'static str>::builder()
         .rule(move |_: &AttemptFailure<&'static str>, _: &RetryContext| {
@@ -187,5 +183,5 @@ fn test_control_payload_normal_drop_is_not_leaked() {
         .run(|| Err::<(), _>("business"))
         .expect_err("rule panic should terminate the retry");
     assert!(matches!(error.reason(), RetryErrorReason::CallbackFailed { .. }));
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load(), 1);
 }
