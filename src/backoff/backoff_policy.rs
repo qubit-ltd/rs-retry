@@ -368,7 +368,6 @@ impl BackoffPolicy {
                 BackoffDelaySource::Policy,
             );
         }
-        let policy_delay = self.apply_jitter(base_delay, random);
         let hinted_delay = if request.jitter_hint {
             self.apply_jitter(hint, random)
         } else {
@@ -378,6 +377,7 @@ impl BackoffPolicy {
             (hinted_delay, BackoffDelaySource::Hint)
         } else {
             debug_assert_eq!(self.retry_after, RetryAfterStrategy::AtLeastBackoff);
+            let policy_delay = self.apply_jitter(base_delay, random);
             (policy_delay.max(hinted_delay), BackoffDelaySource::Merged)
         };
         BackoffStep::new(retry_index, base_delay, effective_delay, source)

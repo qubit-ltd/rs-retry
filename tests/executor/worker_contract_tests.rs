@@ -22,6 +22,7 @@ use qubit_retry::AttemptFailure;
 use qubit_retry::BackoffPolicy;
 use qubit_retry::RetryCancellationToken;
 use qubit_retry::RetryConfig;
+use qubit_retry::RetryDecision;
 use qubit_retry::RetryContext;
 use qubit_retry::RetryErrorReason;
 use qubit_retry::RetryFallback;
@@ -158,6 +159,66 @@ fn test_worker_shorter_flow_timeout_reports_flow_source() {
             }
         ));
         assert!(!watchdog_fired.load(), "worker cancellation watchdog fired");
+    });
+}
+
+#[test]
+fn test_worker_flow_timeout_preempts_every_rule_decision() {
+    run_worker_test(|| {
+        for case in 0..5 {
+            let rule_calls = Arc::new(Atomic::<u32>::new(0));
+            let retry = RetryConfig::<UnitTestError>::builder()
+                .max_attempts(2)
+                .rule({
+                    let rule_calls = Arc::clone(&rule_calls);
+                    move |_: &AttemptFailure<UnitTestError>, _: &RetryContext| {
+                        rule_calls.fetch_inc();
+                        if case == 4 {
+                            panic!("flow timeout must preempt this rule");
+                        }
+                        match case {
+                            0 => RetryDecision::Abort,
+                            1 => RetryDecision::Retry,
+                            2 => RetryDecision::RetryWithHint(Duration::from_millis(5)),
+                            _ => RetryDecision::Abort,
+                        }
+                    }
+                })
+                .build()
+                .expect("valid config");
+            let clock = ManualMonotonicClock::new_shared();
+            let operation_clock = Arc::clone(&clock);
+            let watchdog_fired = Arc::new(Atomic::<bool>::new(false));
+            let operation_watchdog = Arc::clone(&watchdog_fired);
+            let error = WorkerRetry::new(&retry)
+                .timer(clock.new_timer())
+                .hard_flow_timeout(Duration::from_millis(10))
+                .cancellation_grace(Duration::from_millis(50))
+                .run(move |token| {
+                    operation_clock.advance(Duration::from_millis(10)).expect("expire flow deadline");
+                    wait_for_cancellation(&token, &operation_watchdog);
+                    Err::<(), _>(UnitTestError)
+                })
+                .expect_err("active attempt flow timeout is terminal");
+
+            assert_eq!(rule_calls.load(), 0);
+            assert!(matches!(
+                error.reason(),
+                RetryErrorReason::TimedOut {
+                    scope: RetryTimeoutScope::Flow,
+                }
+            ));
+            assert!(matches!(
+                error.last_failure(),
+                Some(AttemptFailure::TimedOut {
+                    scope: RetryTimeoutScope::Flow,
+                })
+            ));
+            assert_eq!(error.context().current_attempt(), None);
+            assert_eq!(error.context().next_delay(), None);
+            assert_eq!(error.context().retry_after_hint(), None);
+            assert!(!watchdog_fired.load(), "worker cancellation watchdog fired");
+        }
     });
 }
 
