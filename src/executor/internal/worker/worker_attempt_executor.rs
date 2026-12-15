@@ -385,6 +385,15 @@ fn observe_worker_exit<E>(
         return drain_ready_worker_exit(receiver);
     }
     let deadline = Instant::now().checked_add(grace);
+    observe_worker_exit_with_deadline(receiver, deadline)
+}
+
+/// Observes worker exit against a precomputed deadline, or without a bound
+/// if it is absent.
+fn observe_worker_exit_with_deadline<E>(
+    receiver: &mpsc::Receiver<WorkerEvent<E>>,
+    deadline: Option<Instant>,
+) -> Result<bool, mpsc::RecvError> {
     loop {
         let event = if let Some(deadline) = deadline {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
@@ -426,10 +435,11 @@ mod tests {
     use std::sync::mpsc;
     use std::task::Waker;
     use std::time::Duration;
+    use std::time::Instant;
 
     use super::FAIL_REAPER_SPAWN;
-    use super::drain_ready_worker_exit;
     use super::observe_worker_exit;
+    use super::observe_worker_exit_with_deadline;
     use super::stop_worker;
     use super::wait_for_worker;
     use super::WorkerEvent;
@@ -580,28 +590,67 @@ mod tests {
 
     #[test]
     fn test_worker_exit_drain_preserves_queued_join_after_grace_expiry() {
-        for _expired_grace in [Duration::from_secs(1), Duration::from_nanos(1)] {
-            let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
-            sender.send(WorkerEvent::Joined(Ok(()))).expect("receiver alive");
-            assert_eq!(drain_ready_worker_exit(&receiver), Ok(true));
+        let expired_deadline = || {
+            Some(
+                Instant::now()
+                    .checked_sub(Duration::from_secs(1))
+                    .expect("current instant is at least one second after start"),
+            )
+        };
 
-            let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
-            sender.send(WorkerEvent::Completed(Ok(()))).expect("receiver alive");
-            sender.send(WorkerEvent::Wake).expect("receiver alive");
-            sender.send(WorkerEvent::Joined(Ok(()))).expect("receiver alive");
-            assert_eq!(drain_ready_worker_exit(&receiver), Ok(true));
+        let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
+        sender.send(WorkerEvent::Joined(Ok(()))).expect("receiver alive");
+        assert_eq!(observe_worker_exit_with_deadline(&receiver, expired_deadline()), Ok(true));
 
-            let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
-            drop(sender);
-            assert_eq!(drain_ready_worker_exit(&receiver), Err(mpsc::RecvError));
+        let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
+        sender.send(WorkerEvent::Completed(Ok(()))).expect("receiver alive");
+        sender.send(WorkerEvent::Wake).expect("receiver alive");
+        sender.send(WorkerEvent::Joined(Ok(()))).expect("receiver alive");
+        assert_eq!(observe_worker_exit_with_deadline(&receiver, expired_deadline()), Ok(true));
 
-            let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
-            sender.send(WorkerEvent::Wake).expect("receiver alive");
-            assert_eq!(drain_ready_worker_exit(&receiver), Ok(false));
+        let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
+        drop(sender);
+        assert_eq!(
+            observe_worker_exit_with_deadline(&receiver, expired_deadline()),
+            Err(mpsc::RecvError)
+        );
 
-            let (_sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
-            assert_eq!(drain_ready_worker_exit(&receiver), Ok(false));
-        }
+        let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
+        sender.send(WorkerEvent::Wake).expect("receiver alive");
+        assert_eq!(
+            observe_worker_exit_with_deadline(&receiver, expired_deadline()),
+            Ok(false)
+        );
+
+        let (_sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
+        assert_eq!(
+            observe_worker_exit_with_deadline(&receiver, expired_deadline()),
+            Ok(false)
+        );
+
+        let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
+        sender.send(WorkerEvent::Joined(Ok(()))).expect("receiver alive");
+        assert_eq!(observe_worker_exit(&receiver, Duration::from_nanos(1), false), Ok(true));
+
+        let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
+        sender.send(WorkerEvent::Completed(Ok(()))).expect("receiver alive");
+        sender.send(WorkerEvent::Wake).expect("receiver alive");
+        sender.send(WorkerEvent::Joined(Ok(()))).expect("receiver alive");
+        assert_eq!(observe_worker_exit(&receiver, Duration::from_nanos(1), false), Ok(true));
+
+        let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
+        drop(sender);
+        assert_eq!(
+            observe_worker_exit(&receiver, Duration::from_nanos(1), false),
+            Err(mpsc::RecvError)
+        );
+
+        let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
+        sender.send(WorkerEvent::Wake).expect("receiver alive");
+        assert_eq!(observe_worker_exit(&receiver, Duration::from_nanos(1), false), Ok(false));
+
+        let (_sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
+        assert_eq!(observe_worker_exit(&receiver, Duration::from_nanos(1), false), Ok(false));
     }
 
     /// Disconnection during any grace mode is infrastructure failure, never
