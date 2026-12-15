@@ -359,6 +359,13 @@ impl<E: 'static> RetryFlowController<E> {
         }
         let _ = self.refresh_after_control_callback(clock, cancellation, RetryCancellationPhase::Backoff)?;
 
+        if matches!(
+            self.last_failure.as_ref().and_then(AttemptFailure::timeout_scope),
+            Some(RetryTimeoutScope::Flow)
+        ) {
+            return Err(self.timed_out(RetryTimeoutScope::Flow));
+        }
+
         let rule_context = self.snapshot();
         let failure = self
             .last_failure

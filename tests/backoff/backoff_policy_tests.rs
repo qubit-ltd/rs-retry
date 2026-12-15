@@ -7,10 +7,13 @@
 // =============================================================================
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use qubit_retry::BackoffPolicy;
 use qubit_retry::BackoffRequest;
+use qubit_retry::RetryRandomSource;
 #[cfg(feature = "serde")]
 use serde_json::from_value;
 #[cfg(feature = "serde")]
@@ -19,6 +22,58 @@ use serde_json::json;
 use serde_json::to_value;
 
 use crate::support::FixedRetryRandomSource;
+
+struct SequenceRetryRandomSource {
+    calls: AtomicUsize,
+}
+
+impl SequenceRetryRandomSource {
+    fn new() -> Self {
+        Self {
+            calls: AtomicUsize::new(0),
+        }
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+impl RetryRandomSource for SequenceRetryRandomSource {
+    fn random_f64_inclusive(&self, _min: f64, _max: f64) -> f64 {
+        match self.calls.fetch_add(1, Ordering::SeqCst) {
+            0 => 0.25,
+            _ => 0.75,
+        }
+    }
+}
+
+#[test]
+fn test_prefer_hint_only_samples_jittered_hint_for_full_and_bounded_jitter() {
+    let base = Duration::from_millis(100);
+    let hint = Duration::from_millis(200);
+    for (policy, expected) in [
+        (
+            BackoffPolicy::fixed(base).with_full_jitter(),
+            Duration::from_millis(50),
+        ),
+        (
+            BackoffPolicy::fixed(base)
+                .with_bounded_jitter(0.25)
+                .expect("valid bounded jitter"),
+            Duration::from_millis(175),
+        ),
+    ] {
+        let random = Arc::new(SequenceRetryRandomSource::new());
+        let mut state = policy.prefer_retry_after().start_with_random_source(random.clone());
+
+        assert_eq!(state.next(BackoffRequest::hint(hint)).effective_delay(), hint);
+        assert_eq!(random.calls(), 0);
+
+        assert_eq!(state.next(BackoffRequest::jittered_hint(hint)).effective_delay(), expected);
+        assert_eq!(random.calls(), 1);
+    }
+}
 
 /// Inclusive random endpoints must remain exact even beyond f64 precision.
 #[test]
