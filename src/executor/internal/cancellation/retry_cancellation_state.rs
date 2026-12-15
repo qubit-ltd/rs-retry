@@ -9,9 +9,9 @@
 
 use std::sync::Mutex;
 use std::sync::MutexGuard;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::task::Waker;
+
+use qubit_atomic::Atomic;
 
 use super::waker_registry::WakerRegistry;
 
@@ -19,7 +19,7 @@ use super::waker_registry::WakerRegistry;
 #[derive(Debug, Default)]
 pub(in crate::executor) struct RetryCancellationState {
     /// Whether cancellation has been requested.
-    cancelled: AtomicBool,
+    cancelled: Atomic<bool>,
     /// Wakers waiting for the first cancellation request.
     waiters: Mutex<WakerRegistry>,
 }
@@ -32,7 +32,7 @@ impl RetryCancellationState {
     #[inline]
     #[must_use]
     pub(in crate::executor) fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
+        self.cancelled.load()
     }
 
     /// Requests cancellation and wakes the registered waiters.
@@ -44,7 +44,7 @@ impl RetryCancellationState {
     /// A registered waker's callback may panic. If it does, later wakers from
     /// this cancellation request are dropped without being invoked.
     pub(in crate::executor) fn cancel(&self) {
-        if self.cancelled.swap(true, Ordering::AcqRel) {
+        if self.cancelled.fetch_set() {
             return;
         }
         let wakers = self.lock_waiters().take_all();
@@ -76,7 +76,7 @@ impl RetryCancellationState {
     ) -> (u64, Option<Waker>, Option<Waker>, bool) {
         let mut waiters = self.lock_waiters();
         let (registration_id, replaced) = waiters.register(registration_id, waker);
-        let cancelled = self.cancelled.load(Ordering::Acquire);
+        let cancelled = self.cancelled.load();
         let removed = cancelled.then(|| waiters.unregister(registration_id)).flatten();
         (registration_id, replaced, removed, cancelled)
     }

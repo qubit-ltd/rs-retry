@@ -3,7 +3,7 @@ name = "qubit-retry"
 autotests = false
 version = "0.26.7"
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.100.1"
 authors = ["Haixing Hu <starfish.hu@gmail.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/qubit-ltd/rs-retry"
@@ -43,6 +43,7 @@ async = []
 tokio = ["async", "dep:tokio", "qubit-clock/tokio"]
 
 [dependencies]
+qubit-atomic = "^0.19"
 qubit-budget = { version = "^0.10", features = ["time"] }
 qubit-clock = "^0.13"
 fastrand = "^2.5"

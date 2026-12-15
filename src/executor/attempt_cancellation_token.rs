@@ -8,8 +8,8 @@
 //! Cooperative cancellation token for blocking attempts.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
+
+use qubit_atomic::Atomic;
 
 /// Cooperative cancellation token passed to blocking timeout attempts.
 ///
@@ -32,7 +32,7 @@ use std::sync::atomic::Ordering;
 #[derive(Debug, Clone, Default)]
 pub struct AttemptCancellationToken {
     /// Cancellation state shared by all clones of this token.
-    cancelled: Arc<AtomicBool>,
+    cancelled: Arc<Atomic<bool>>,
 }
 
 impl AttemptCancellationToken {
@@ -54,7 +54,7 @@ impl AttemptCancellationToken {
     #[inline]
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::SeqCst)
+        self.cancelled.load_seq_cst()
     }
 
     /// Marks this token as cancelled.
@@ -64,6 +64,6 @@ impl AttemptCancellationToken {
     /// flag.
     #[inline]
     pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
+        self.cancelled.store_seq_cst(true);
     }
 }
