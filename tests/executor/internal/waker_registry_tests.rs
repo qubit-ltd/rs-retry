@@ -7,11 +7,10 @@
 // =============================================================================
 //! Public cancellation-waker ownership behavior.
 
+use qubit_atomic::Atomic;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -20,11 +19,11 @@ use std::task::Waker;
 use qubit_retry::RetryCancellationToken;
 
 #[derive(Default)]
-struct WakeCounter(AtomicUsize);
+struct WakeCounter(Atomic<usize>);
 
 impl Wake for WakeCounter {
     fn wake(self: Arc<Self>) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.fetch_inc();
     }
 }
 
@@ -40,5 +39,5 @@ fn test_waker_registry_unregisters_a_dropped_cancellation_future() {
         assert_eq!(Pin::as_mut(&mut future).poll(&mut context), Poll::Pending);
     }
     token.cancel();
-    assert_eq!(counter.0.load(Ordering::SeqCst), 0);
+    assert_eq!(counter.0.load(), 0);
 }

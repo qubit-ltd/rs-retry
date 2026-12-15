@@ -6,11 +6,10 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 #[cfg(feature = "tokio")]
 use std::future;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use qubit_clock::ManualMonotonicClock;
@@ -34,14 +33,14 @@ async fn test_async_facade_retries_and_preserves_success() {
         .fallback(RetryFallback::Retry)
         .build()
         .expect("valid config");
-    let attempts = Arc::new(AtomicU32::new(0));
+    let attempts = Arc::new(Atomic::<u32>::new(0));
     let result = TokioRetry::new(&retry)
         .run({
             let attempts = Arc::clone(&attempts);
             move || {
                 let attempts = Arc::clone(&attempts);
                 async move {
-                    if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                    if attempts.fetch_inc() == 0 {
                         Err(UnitTestError)
                     } else {
                         Ok(7_u32)
@@ -128,14 +127,14 @@ async fn test_async_flow_timeout_caps_retry_sleep() {
         .build()
         .expect("valid config");
     let clock = ManualMonotonicClock::new_shared();
-    let attempts = Arc::new(AtomicU32::new(0));
+    let attempts = Arc::new(Atomic::<u32>::new(0));
     let executor = TokioRetry::new(&retry)
         .hard_flow_timeout(Duration::from_secs(1))
         .timer(clock.new_timer());
     let future = executor.run({
         let attempts = Arc::clone(&attempts);
         move || {
-            attempts.fetch_add(1, Ordering::SeqCst);
+            attempts.fetch_inc();
             future::ready(Err::<(), _>(UnitTestError))
         }
     });
@@ -161,7 +160,7 @@ async fn test_async_flow_timeout_caps_retry_sleep() {
             ..
         }
     ));
-    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(attempts.load(), 1);
 }
 
 #[cfg(feature = "tokio")]
@@ -178,14 +177,14 @@ async fn test_async_overflowing_backoff_is_capped_by_flow_timeout() {
         .build()
         .expect("valid config");
     let clock = ManualMonotonicClock::new_shared();
-    let attempts = Arc::new(AtomicU32::new(0));
+    let attempts = Arc::new(Atomic::<u32>::new(0));
     let executor = TokioRetry::new(&config)
         .hard_flow_timeout(Duration::from_secs(1))
         .timer(clock.new_timer());
     let operation_clock = Arc::clone(&clock);
     let operation_attempts = Arc::clone(&attempts);
     let future = executor.run(move || {
-        operation_attempts.fetch_add(1, Ordering::SeqCst);
+        operation_attempts.fetch_inc();
         operation_clock
             .advance(Duration::from_nanos(1))
             .expect("advance inside the first admitted attempt");
@@ -209,5 +208,5 @@ async fn test_async_overflowing_backoff_is_capped_by_flow_timeout() {
     ));
     assert_eq!(error.context().attempts(), 1);
     assert_eq!(error.context().next_delay(), Some(Duration::MAX));
-    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(attempts.load(), 1);
 }

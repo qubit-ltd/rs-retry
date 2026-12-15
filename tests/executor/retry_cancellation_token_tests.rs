@@ -6,12 +6,11 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 use std::future::Future;
 use std::mem::ManuallyDrop;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::task::Context;
 use std::task::Poll;
@@ -28,14 +27,14 @@ use qubit_retry::RetryCancellationToken;
 #[derive(Debug, Default)]
 struct WakeCounter {
     /// Number of wake notifications observed so far.
-    wakes: AtomicUsize,
+    wakes: Atomic<usize>,
 }
 
 impl WakeCounter {
     /// Returns the number of wake notifications observed so far.
     #[inline]
     fn count(&self) -> usize {
-        self.wakes.load(Ordering::SeqCst)
+        self.wakes.load()
     }
 }
 
@@ -47,7 +46,7 @@ impl Wake for WakeCounter {
 
     #[inline]
     fn wake_by_ref(self: &Arc<Self>) {
-        self.wakes.fetch_add(1, Ordering::SeqCst);
+        self.wakes.fetch_inc();
     }
 }
 
