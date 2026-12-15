@@ -7,13 +7,12 @@
 // =============================================================================
 //! Public behavior tests for the runtime-independent async retry facade.
 
+use qubit_atomic::Atomic;
 use std::cell::Cell;
 use std::future::Future;
 use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::task::Context;
 use std::task::Poll;
@@ -35,15 +34,15 @@ use qubit_retry::RetryLimitKind;
 use qubit_retry::RetryTimeoutScope;
 
 #[derive(Default)]
-struct WakeCounter(AtomicUsize);
+struct WakeCounter(Atomic<usize>);
 
 impl Wake for WakeCounter {
     fn wake(self: Arc<Self>) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.fetch_inc();
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.fetch_inc();
     }
 }
 
@@ -91,12 +90,12 @@ fn block_on_with_timeout<F: Future>(future: F, watchdog: Duration) -> F::Output 
 
 #[test]
 fn test_block_on_repolls_after_wake() {
-    let polls = Arc::new(AtomicUsize::new(0));
+    let polls = Arc::new(Atomic::<usize>::new(0));
     let result = block_on_with_timeout(
         std::future::poll_fn({
             let polls = Arc::clone(&polls);
             move |context| {
-                if polls.fetch_add(1, Ordering::SeqCst) == 0 {
+                if polls.fetch_inc() == 0 {
                     context.waker().wake_by_ref();
                     Poll::Pending
                 } else {
@@ -108,18 +107,18 @@ fn test_block_on_repolls_after_wake() {
     );
 
     assert_eq!(result, 17);
-    assert_eq!(polls.load(Ordering::SeqCst), 2);
+    assert_eq!(polls.load(), 2);
 }
 
 #[test]
 fn test_block_on_does_not_repoll_without_wake() {
-    let polls = Arc::new(AtomicUsize::new(0));
+    let polls = Arc::new(Atomic::<usize>::new(0));
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe({
         let polls = Arc::clone(&polls);
         move || {
             block_on_with_timeout(
                 std::future::poll_fn(move |_| {
-                    polls.fetch_add(1, Ordering::SeqCst);
+                    polls.fetch_inc();
                     Poll::<()>::Pending
                 }),
                 Duration::from_millis(20),
@@ -128,7 +127,7 @@ fn test_block_on_does_not_repoll_without_wake() {
     }));
 
     assert!(result.is_err(), "a future without a wake should hit the watchdog");
-    assert_eq!(polls.load(Ordering::SeqCst), 1);
+    assert_eq!(polls.load(), 1);
 }
 
 #[test]
@@ -150,17 +149,17 @@ fn test_async_retry_retries_application_failure_without_tokio() {
         .fallback(RetryFallback::Retry)
         .build()
         .expect("config should be valid");
-    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts = Arc::new(Atomic::<usize>::new(0));
     let result = block_on(AsyncRetry::new(&config).run({
         let attempts = Arc::clone(&attempts);
         move || {
-            let attempt = attempts.fetch_add(1, Ordering::SeqCst);
+            let attempt = attempts.fetch_inc();
             std::future::ready(if attempt == 0 { Err("temporary") } else { Ok(9) })
         }
     }));
 
     assert_eq!(*result.expect("second attempt should succeed").value(), 9);
-    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(attempts.load(), 2);
 }
 
 #[test]
@@ -209,11 +208,11 @@ fn test_async_retry_attempt_not_called_before_admission() {
         .expect("valid config");
     let token = RetryCancellationToken::new();
     token.cancel();
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let error = block_on(AsyncRetry::new(&config).cancellation_token(token).run_with_attempt({
         let calls = Arc::clone(&calls);
         move |_| {
-            calls.fetch_add(1, Ordering::SeqCst);
+            calls.fetch_inc();
             std::future::ready(Ok::<(), &str>(()))
         }
     }))
@@ -229,7 +228,7 @@ fn test_async_retry_attempt_not_called_before_admission() {
     let error = block_on(AsyncRetry::new(&zero_budget).run_with_attempt({
         let calls = Arc::clone(&calls);
         move |_| {
-            calls.fetch_add(1, Ordering::SeqCst);
+            calls.fetch_inc();
             std::future::ready(Ok::<(), &str>(()))
         }
     }))
@@ -248,7 +247,7 @@ fn test_async_retry_attempt_not_called_before_admission() {
             .run_with_attempt({
                 let calls = Arc::clone(&calls);
                 move |_| {
-                    calls.fetch_add(1, Ordering::SeqCst);
+                    calls.fetch_inc();
                     std::future::ready(Ok::<(), &str>(()))
                 }
             }),
@@ -274,7 +273,7 @@ fn test_async_retry_attempt_not_called_before_admission() {
             .run_with_attempt({
                 let calls = Arc::clone(&calls);
                 move |_| {
-                    calls.fetch_add(1, Ordering::SeqCst);
+                    calls.fetch_inc();
                     std::future::ready(Ok::<(), &str>(()))
                 }
             }),
@@ -282,7 +281,7 @@ fn test_async_retry_attempt_not_called_before_admission() {
     .expect_err("timer registration fails before admission");
     assert!(matches!(error.reason(), RetryErrorReason::Infrastructure { .. }));
     assert_eq!(error.context().attempts(), 0);
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(calls.load(), 0);
 }
 
 #[test]
@@ -315,17 +314,17 @@ fn test_async_retry_nonzero_backoff_wakes_executor() {
         .backoff(BackoffPolicy::fixed(Duration::from_millis(10)))
         .build()
         .expect("config should be valid");
-    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts = Arc::new(Atomic::<usize>::new(0));
     let result = block_on(AsyncRetry::new(&config).run({
         let attempts = Arc::clone(&attempts);
         move || {
-            let attempt = attempts.fetch_add(1, Ordering::SeqCst);
+            let attempt = attempts.fetch_inc();
             std::future::ready(if attempt == 0 { Err("temporary") } else { Ok(9) })
         }
     }));
 
     assert_eq!(*result.expect("second attempt should succeed").value(), 9);
-    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(attempts.load(), 2);
 }
 
 #[test]
@@ -343,12 +342,12 @@ fn test_async_retry_cross_thread_cancel_wakes_executor() {
             .expect("operation should signal its first poll");
         cancel_token.cancel();
     });
-    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts = Arc::new(Atomic::<usize>::new(0));
     let result = block_on(AsyncRetry::new(&config).cancellation_token(token).run({
         let attempts = Arc::clone(&attempts);
         let mut started_sender = Some(started_sender);
         move || {
-            attempts.fetch_add(1, Ordering::SeqCst);
+            attempts.fetch_inc();
             let mut started_sender = started_sender.take();
             std::future::poll_fn(move |_| {
                 if let Some(sender) = started_sender.take() {
@@ -368,7 +367,7 @@ fn test_async_retry_cross_thread_cancel_wakes_executor() {
         }
     ));
     assert_eq!(result.context().attempts(), 1);
-    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(attempts.load(), 1);
 }
 
 #[test]
@@ -404,7 +403,7 @@ fn test_async_retry_timer_injection_reports_registration_failure() {
         "test",
         "timer unavailable",
     ));
-    let started = Arc::new(AtomicUsize::new(0));
+    let started = Arc::new(Atomic::<usize>::new(0));
     let error = block_on(
         AsyncRetry::new(&config)
             .hard_attempt_timeout(Duration::from_secs(1))
@@ -412,7 +411,7 @@ fn test_async_retry_timer_injection_reports_registration_failure() {
             .run({
                 let started = Arc::clone(&started);
                 move || {
-                    started.fetch_add(1, Ordering::SeqCst);
+                    started.fetch_inc();
                     std::future::ready(Ok::<(), &str>(()))
                 }
             }),
@@ -420,7 +419,7 @@ fn test_async_retry_timer_injection_reports_registration_failure() {
     .expect_err("timer registration should fail before the operation");
 
     assert!(matches!(error.reason(), RetryErrorReason::Infrastructure { .. }));
-    assert_eq!(started.load(Ordering::SeqCst), 0);
+    assert_eq!(started.load(), 0);
 }
 
 #[test]
@@ -452,12 +451,12 @@ fn test_async_immediate_retry_yields_and_wakes_before_next_attempt() {
         .backoff(BackoffPolicy::immediate())
         .build()
         .expect("config should be valid");
-    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts = Arc::new(Atomic::<usize>::new(0));
     let execution = AsyncRetry::new(&config);
     let mut future = pin!(execution.run({
         let attempts = Arc::clone(&attempts);
         move || {
-            let attempt = attempts.fetch_add(1, Ordering::SeqCst);
+            let attempt = attempts.fetch_inc();
             std::future::ready(if attempt == 0 { Err("offline") } else { Ok(7) })
         }
     }));
@@ -466,13 +465,13 @@ fn test_async_immediate_retry_yields_and_wakes_before_next_attempt() {
     let mut context = Context::from_waker(&waker);
 
     assert!(matches!(future.as_mut().poll(&mut context), Poll::Pending));
-    assert_eq!(attempts.load(Ordering::SeqCst), 1);
-    assert_eq!(wake_counter.0.load(Ordering::SeqCst), 1);
+    assert_eq!(attempts.load(), 1);
+    assert_eq!(wake_counter.0.load(), 1);
     let Poll::Ready(result) = future.as_mut().poll(&mut context) else {
         panic!("the second immediate poll should complete the retry");
     };
     assert_eq!(*result.expect("second attempt should succeed").value(), 7);
-    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(attempts.load(), 2);
 }
 
 #[test]
@@ -484,12 +483,12 @@ fn test_async_immediate_retry_cancellation_is_attributed_to_backoff() {
         .build()
         .expect("config should be valid");
     let token = RetryCancellationToken::new();
-    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts = Arc::new(Atomic::<usize>::new(0));
     let execution = AsyncRetry::new(&config).cancellation_token(token.clone());
     let mut future = pin!(execution.run({
         let attempts = Arc::clone(&attempts);
         move || {
-            attempts.fetch_add(1, Ordering::SeqCst);
+            attempts.fetch_inc();
             std::future::ready(Err::<(), _>("offline"))
         }
     }));
@@ -497,7 +496,7 @@ fn test_async_immediate_retry_cancellation_is_attributed_to_backoff() {
     let mut context = Context::from_waker(waker);
 
     assert!(matches!(future.as_mut().poll(&mut context), Poll::Pending));
-    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(attempts.load(), 1);
     token.cancel();
     let Poll::Ready(result) = future.as_mut().poll(&mut context) else {
         panic!("cancellation during the immediate backoff should finish");
@@ -511,5 +510,5 @@ fn test_async_immediate_retry_cancellation_is_attributed_to_backoff() {
     ));
     assert_eq!(error.context().attempts(), 1);
     assert_eq!(error.last_error(), Some(&"offline"));
-    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(attempts.load(), 1);
 }

@@ -6,11 +6,10 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 #[cfg(feature = "tokio")]
 use std::future;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -45,7 +44,7 @@ struct RegistrationAdvancingTimer {
     clock: Arc<ManualMonotonicClock>,
     timer: Arc<dyn Timer>,
     registered_deadline: mpsc::Sender<MonotonicInstant>,
-    registrations: AtomicUsize,
+    registrations: Atomic<usize>,
 }
 
 #[cfg(feature = "tokio")]
@@ -55,7 +54,7 @@ impl Timer for RegistrationAdvancingTimer {
     }
 
     fn at(&self, deadline: MonotonicInstant) -> Result<TimerFuture, TimeError> {
-        if self.registrations.fetch_add(1, Ordering::SeqCst) == 1 {
+        if self.registrations.fetch_inc() == 1 {
             self.registered_deadline
                 .send(deadline)
                 .expect("receiver remains available");
@@ -80,7 +79,7 @@ async fn test_async_backoff_registration_does_not_move_flow_deadline() {
         timer: clock.new_timer(),
         clock: Arc::clone(&clock),
         registered_deadline: sender,
-        registrations: AtomicUsize::new(0),
+        registrations: Atomic::<usize>::new(0),
     });
     let task = tokio::spawn(async move {
         let policy = RetryPolicy::builder()
@@ -126,7 +125,7 @@ async fn test_async_backoff_registration_does_not_move_flow_deadline() {
 #[cfg(feature = "tokio")]
 struct SecondRegistrationFailsTimer {
     clock: Arc<ManualMonotonicClock>,
-    registrations: AtomicUsize,
+    registrations: Atomic<usize>,
 }
 
 #[cfg(feature = "tokio")]
@@ -135,7 +134,7 @@ impl SecondRegistrationFailsTimer {
     fn new() -> Self {
         Self {
             clock: ManualMonotonicClock::new_shared(),
-            registrations: AtomicUsize::new(0),
+            registrations: Atomic::<usize>::new(0),
         }
     }
 }
@@ -147,7 +146,7 @@ impl Timer for SecondRegistrationFailsTimer {
     }
 
     fn at(&self, _deadline: MonotonicInstant) -> Result<TimerFuture, TimeError> {
-        if self.registrations.fetch_add(1, Ordering::SeqCst) == 0 {
+        if self.registrations.fetch_inc() == 0 {
             Ok(Box::pin(future::pending()))
         } else {
             Err(TimeError::InstantOverflow)
@@ -409,7 +408,7 @@ async fn test_async_facade_reports_timer_failure_with_injected_components() {
         }
     ));
 
-    let attempts = AtomicUsize::new(0);
+    let attempts = Atomic::<usize>::new(0);
     let config7 = RetryConfig::<TestError>::builder()
         .policy(retry_once_policy())
         .rule(|_: &AttemptFailure<TestError>, _: &RetryContext| RetryDecision::RetryWithJitteredHint(Duration::ZERO))
@@ -417,7 +416,7 @@ async fn test_async_facade_reports_timer_failure_with_injected_components() {
         .expect("valid config");
     let jittered_retry = TokioRetry::new(&config7)
         .run(|| async {
-            if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+            if attempts.fetch_inc() == 0 {
                 Err(TestError("retry"))
             } else {
                 Ok(29_u32)

@@ -7,6 +7,8 @@
 // =============================================================================
 
 #[cfg(feature = "tokio")]
+use qubit_atomic::Atomic;
+#[cfg(feature = "tokio")]
 use std::future;
 #[cfg(feature = "tokio")]
 use std::future::Future;
@@ -14,10 +16,6 @@ use std::future::Future;
 use std::future::poll_fn;
 #[cfg(feature = "tokio")]
 use std::sync::Arc;
-#[cfg(feature = "tokio")]
-use std::sync::atomic::AtomicUsize;
-#[cfg(feature = "tokio")]
-use std::sync::atomic::Ordering;
 #[cfg(feature = "tokio")]
 use std::task::Context;
 #[cfg(feature = "tokio")]
@@ -88,7 +86,7 @@ impl RetryObserver<TestError> for CancelOnBeforeAttempt {
 #[cfg(feature = "tokio")]
 struct CancelOnAttemptFailed {
     token: RetryCancellationToken,
-    scheduled_calls: Arc<AtomicUsize>,
+    scheduled_calls: Arc<Atomic<usize>>,
 }
 
 /// Observer that cancels a flow from the retry-scheduled callback.
@@ -108,7 +106,7 @@ impl RetryObserver<TestError> for CancelOnRetryScheduled {
 /// Observer that counts retry-scheduled callbacks.
 #[cfg(feature = "tokio")]
 struct CountRetryScheduled {
-    calls: Arc<AtomicUsize>,
+    calls: Arc<Atomic<usize>>,
 }
 
 /// Timer that cancels the retry while registering a backoff deadline and then
@@ -117,7 +115,7 @@ struct CountRetryScheduled {
 struct CancellingFailingRegistrationTimer {
     clock: Arc<ManualMonotonicClock>,
     token: RetryCancellationToken,
-    registrations: Arc<AtomicUsize>,
+    registrations: Arc<Atomic<usize>>,
 }
 
 #[cfg(feature = "tokio")]
@@ -129,7 +127,7 @@ impl Timer for CancellingFailingRegistrationTimer {
 
     /// Cancels the retry during registration and returns a fixed failure.
     fn at(&self, _deadline: MonotonicInstant) -> Result<TimerFuture, TimeError> {
-        self.registrations.fetch_add(1, Ordering::SeqCst);
+        self.registrations.fetch_inc();
         self.token.cancel();
         Err(TimeError::InstantOverflow)
     }
@@ -139,7 +137,7 @@ impl Timer for CancellingFailingRegistrationTimer {
 impl RetryObserver<TestError> for CountRetryScheduled {
     /// Records one retry-scheduled callback.
     fn on_retry_scheduled(&self, _backoff: &BackoffStep, _context: &RetryContext) {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.calls.fetch_inc();
     }
 }
 
@@ -152,7 +150,7 @@ impl RetryObserver<TestError> for CancelOnAttemptFailed {
 
     /// Records retry-scheduled callbacks that should be suppressed.
     fn on_retry_scheduled(&self, _backoff: &BackoffStep, _context: &RetryContext) {
-        self.scheduled_calls.fetch_add(1, Ordering::SeqCst);
+        self.scheduled_calls.fetch_inc();
     }
 }
 
@@ -178,7 +176,7 @@ fn assert_cancelled(
 async fn test_cancellation_token_before_attempt_does_not_construct_operation() {
     let token = RetryCancellationToken::new();
     token.cancel();
-    let operation_calls = Arc::new(AtomicUsize::new(0));
+    let operation_calls = Arc::new(Atomic::<usize>::new(0));
     let config = RetryConfig::<TestError>::builder()
         .max_attempts(2)
         .build()
@@ -188,7 +186,7 @@ async fn test_cancellation_token_before_attempt_does_not_construct_operation() {
         .run({
             let operation_calls = Arc::clone(&operation_calls);
             move || {
-                operation_calls.fetch_add(1, Ordering::SeqCst);
+                operation_calls.fetch_inc();
                 async { Ok::<(), TestError>(()) }
             }
         })
@@ -198,7 +196,7 @@ async fn test_cancellation_token_before_attempt_does_not_construct_operation() {
     assert_eq!(assert_cancelled(&error, RetryCancellationPhase::BeforeAttempt), None);
     assert_eq!(error.context().attempts(), 0);
     assert_eq!(error.context().current_attempt(), None);
-    assert_eq!(operation_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(operation_calls.load(), 0);
 }
 
 #[cfg(feature = "tokio")]
@@ -206,7 +204,7 @@ async fn test_cancellation_token_before_attempt_does_not_construct_operation() {
 async fn test_cancellation_token_during_attempt_retains_active_attempt_scope() {
     let token = RetryCancellationToken::new();
     let operation_token = token.clone();
-    let operation_polls = Arc::new(AtomicUsize::new(0));
+    let operation_polls = Arc::new(Atomic::<usize>::new(0));
     let config = RetryConfig::<TestError>::builder()
         .max_attempts(2)
         .build()
@@ -220,7 +218,7 @@ async fn test_cancellation_token_during_attempt_retains_active_attempt_scope() {
                 let operation_polls = Arc::clone(&operation_polls);
                 let operation_token = operation_token.clone();
                 poll_fn(move |_| {
-                    operation_polls.fetch_add(1, Ordering::SeqCst);
+                    operation_polls.fetch_inc();
                     operation_token.cancel();
                     Poll::Pending::<Result<(), TestError>>
                 })
@@ -236,7 +234,7 @@ async fn test_cancellation_token_during_attempt_retains_active_attempt_scope() {
         error.context().current_hard_attempt_timeout(),
         Some(Duration::from_secs(5))
     );
-    assert_eq!(operation_polls.load(Ordering::SeqCst), 1);
+    assert_eq!(operation_polls.load(), 1);
 }
 
 #[cfg(feature = "tokio")]
@@ -266,7 +264,7 @@ async fn test_attempt_success_wins_when_cancellation_is_ready_in_same_poll() {
 async fn test_backoff_cancellation_wins_when_timer_is_ready_in_same_poll() {
     let delay = Duration::from_secs(2);
     let token = RetryCancellationToken::new();
-    let operation_calls = Arc::new(AtomicUsize::new(0));
+    let operation_calls = Arc::new(Atomic::<usize>::new(0));
     let config = RetryConfig::<TestError>::builder()
         .max_attempts(2)
         .backoff(BackoffPolicy::fixed(Duration::from_secs(1)).prefer_retry_after())
@@ -277,7 +275,7 @@ async fn test_backoff_cancellation_wins_when_timer_is_ready_in_same_poll() {
     let future = executor.run({
         let operation_calls = Arc::clone(&operation_calls);
         move || {
-            operation_calls.fetch_add(1, Ordering::SeqCst);
+            operation_calls.fetch_inc();
             async { Err::<(), _>(TestError("backoff")) }
         }
     });
@@ -302,22 +300,22 @@ async fn test_backoff_cancellation_wins_when_timer_is_ready_in_same_poll() {
     assert_eq!(error.context().current_attempt(), None);
     assert_eq!(error.context().next_delay(), Some(delay));
     assert_eq!(error.context().retry_after_hint(), Some(delay));
-    assert_eq!(operation_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(operation_calls.load(), 1);
 }
 
 #[cfg(feature = "tokio")]
 #[tokio::test]
 async fn test_before_attempt_callback_cancellation_stops_before_operation() {
     let token = RetryCancellationToken::new();
-    let operation_calls = Arc::new(AtomicUsize::new(0));
-    let rule_calls = Arc::new(AtomicUsize::new(0));
+    let operation_calls = Arc::new(Atomic::<usize>::new(0));
+    let rule_calls = Arc::new(Atomic::<usize>::new(0));
     let config = RetryConfig::<TestError>::builder()
         .max_attempts(2)
         .observer(CancelOnBeforeAttempt { token: token.clone() })
         .rule({
             let rule_calls = Arc::clone(&rule_calls);
             move |_: &AttemptFailure<TestError>, _: &RetryContext| {
-                rule_calls.fetch_add(1, Ordering::SeqCst);
+                rule_calls.fetch_inc();
                 RetryDecision::Retry
             }
         })
@@ -328,7 +326,7 @@ async fn test_before_attempt_callback_cancellation_stops_before_operation() {
         .run({
             let operation_calls = Arc::clone(&operation_calls);
             move || {
-                operation_calls.fetch_add(1, Ordering::SeqCst);
+                operation_calls.fetch_inc();
                 async { Err::<(), _>(TestError("must not run")) }
             }
         })
@@ -337,17 +335,17 @@ async fn test_before_attempt_callback_cancellation_stops_before_operation() {
 
     assert_eq!(assert_cancelled(&error, RetryCancellationPhase::BeforeAttempt), None);
     assert_eq!(error.context().attempts(), 0);
-    assert_eq!(operation_calls.load(Ordering::SeqCst), 0);
-    assert_eq!(rule_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(operation_calls.load(), 0);
+    assert_eq!(rule_calls.load(), 0);
 }
 
 #[cfg(feature = "tokio")]
 #[tokio::test]
 async fn test_attempt_failed_callback_cancellation_stops_before_rule() {
     let token = RetryCancellationToken::new();
-    let operation_calls = Arc::new(AtomicUsize::new(0));
-    let rule_calls = Arc::new(AtomicUsize::new(0));
-    let scheduled_calls = Arc::new(AtomicUsize::new(0));
+    let operation_calls = Arc::new(Atomic::<usize>::new(0));
+    let rule_calls = Arc::new(Atomic::<usize>::new(0));
+    let scheduled_calls = Arc::new(Atomic::<usize>::new(0));
     let config = RetryConfig::<TestError>::builder()
         .max_attempts(2)
         .backoff(BackoffPolicy::immediate())
@@ -359,7 +357,7 @@ async fn test_attempt_failed_callback_cancellation_stops_before_rule() {
         .rule({
             let rule_calls = Arc::clone(&rule_calls);
             move |_: &AttemptFailure<TestError>, _: &RetryContext| {
-                rule_calls.fetch_add(1, Ordering::SeqCst);
+                rule_calls.fetch_inc();
                 RetryDecision::Retry
             }
         })
@@ -370,7 +368,7 @@ async fn test_attempt_failed_callback_cancellation_stops_before_rule() {
         .run({
             let operation_calls = Arc::clone(&operation_calls);
             move || {
-                operation_calls.fetch_add(1, Ordering::SeqCst);
+                operation_calls.fetch_inc();
                 async { Err::<(), _>(TestError("callback")) }
             }
         })
@@ -383,17 +381,17 @@ async fn test_attempt_failed_callback_cancellation_stops_before_rule() {
     );
     assert_eq!(error.context().attempts(), 1);
     assert_eq!(error.context().current_attempt(), None);
-    assert_eq!(operation_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(rule_calls.load(Ordering::SeqCst), 0);
-    assert_eq!(scheduled_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(operation_calls.load(), 1);
+    assert_eq!(rule_calls.load(), 0);
+    assert_eq!(scheduled_calls.load(), 0);
 }
 
 #[cfg(feature = "tokio")]
 #[tokio::test]
 async fn test_rule_callback_cancellation_stops_before_retry_scheduling() {
     let token = RetryCancellationToken::new();
-    let operation_calls = Arc::new(AtomicUsize::new(0));
-    let scheduled_calls = Arc::new(AtomicUsize::new(0));
+    let operation_calls = Arc::new(Atomic::<usize>::new(0));
+    let scheduled_calls = Arc::new(Atomic::<usize>::new(0));
     let config = RetryConfig::<TestError>::builder()
         .max_attempts(2)
         .backoff(BackoffPolicy::immediate())
@@ -414,7 +412,7 @@ async fn test_rule_callback_cancellation_stops_before_retry_scheduling() {
         .run({
             let operation_calls = Arc::clone(&operation_calls);
             move || {
-                operation_calls.fetch_add(1, Ordering::SeqCst);
+                operation_calls.fetch_inc();
                 async { Err::<(), _>(TestError("rule")) }
             }
         })
@@ -425,8 +423,8 @@ async fn test_rule_callback_cancellation_stops_before_retry_scheduling() {
         assert_cancelled(&error, RetryCancellationPhase::Backoff),
         Some(&AttemptFailure::Error(TestError("rule")))
     );
-    assert_eq!(operation_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(scheduled_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(operation_calls.load(), 1);
+    assert_eq!(scheduled_calls.load(), 0);
 }
 
 #[cfg(feature = "tokio")]
@@ -434,7 +432,7 @@ async fn test_rule_callback_cancellation_stops_before_retry_scheduling() {
 async fn test_retry_scheduled_callback_cancellation_stops_before_sleep() {
     let delay = Duration::from_secs(3);
     let token = RetryCancellationToken::new();
-    let operation_calls = Arc::new(AtomicUsize::new(0));
+    let operation_calls = Arc::new(Atomic::<usize>::new(0));
     let config = RetryConfig::<TestError>::builder()
         .max_attempts(2)
         .backoff(BackoffPolicy::fixed(delay))
@@ -447,7 +445,7 @@ async fn test_retry_scheduled_callback_cancellation_stops_before_sleep() {
         .run({
             let operation_calls = Arc::clone(&operation_calls);
             move || {
-                operation_calls.fetch_add(1, Ordering::SeqCst);
+                operation_calls.fetch_inc();
                 async { Err::<(), _>(TestError("scheduled")) }
             }
         })
@@ -460,7 +458,7 @@ async fn test_retry_scheduled_callback_cancellation_stops_before_sleep() {
     );
     assert_eq!(error.context().current_attempt(), None);
     assert_eq!(error.context().next_delay(), Some(delay));
-    assert_eq!(operation_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(operation_calls.load(), 1);
 }
 
 #[cfg(feature = "tokio")]
@@ -468,7 +466,7 @@ async fn test_retry_scheduled_callback_cancellation_stops_before_sleep() {
 async fn test_backoff_registration_cancellation_wins_over_timer_failure() {
     let delay = Duration::from_secs(4);
     let token = RetryCancellationToken::new();
-    let registrations = Arc::new(AtomicUsize::new(0));
+    let registrations = Arc::new(Atomic::<usize>::new(0));
     let timer = Arc::new(CancellingFailingRegistrationTimer {
         clock: ManualMonotonicClock::new_shared(),
         token: token.clone(),
@@ -487,7 +485,7 @@ async fn test_backoff_registration_cancellation_wins_over_timer_failure() {
         .await
         .expect_err("registration-time cancellation must stop the retry");
 
-    assert_eq!(registrations.load(Ordering::SeqCst), 1);
+    assert_eq!(registrations.load(), 1);
     assert_eq!(error.context().attempts(), 1);
     assert_eq!(error.context().current_attempt(), None);
     assert_eq!(error.context().next_delay(), Some(delay));
