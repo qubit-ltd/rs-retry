@@ -1,8 +1,8 @@
 # Qubit Retry 用户手册
 
-[English](user_guide.md) · [README](../README.zh_CN.md) · [API 文档](https://docs.rs/qubit-retry/0.26.7/qubit_retry/)
+[English](user_guide.md) · [README](../README.zh_CN.md) · [API 文档](https://docs.rs/qubit-retry/0.27/qubit_retry/)
 
-本手册适用于 **qubit-retry 0.26.7**，需要 **Rust 1.94 或更新版本**，
+本手册适用于 **qubit-retry ^0.27**，需要 **Rust 1.94 或更新版本**，
 面向需要为客户端、存储访问或重连循环添加重试能力的 Rust 开发者。
 业务操作由你提供，哪些错误可以安全重试也由业务决定。
 
@@ -33,7 +33,7 @@
 <!-- retry-example: kind=cargo features=none -->
 ```toml
 [dependencies]
-qubit-retry = "0.26"
+qubit-retry = "^0.27"
 ```
 
 存储服务暂时不可用时，我们希望自动重试，恢复后返回快照。
@@ -246,9 +246,9 @@ fn main() {
 会话会以 `Backoff` 阶段的取消结果结束。手动时钟只用于复现调度器到期投递；
 生产环境应使用与会话计时器同域的时钟安排投递。`RetrySession` 自身既不等待，也不注册计时器。
 
-只有 [`begin_attempt`](https://docs.rs/qubit-retry/0.26.7/qubit_retry/struct.RetrySession.html#method.begin_attempt)
+只有 [`begin_attempt`](https://docs.rs/qubit-retry/0.27/qubit_retry/struct.RetrySession.html#method.begin_attempt)
 返回 `Admitted` 后才能执行操作；每次准入必须且只能通过
-[`record_result`](https://docs.rs/qubit-retry/0.26.7/qubit_retry/struct.RetrySession.html#method.record_result)
+[`record_result`](https://docs.rs/qubit-retry/0.27/qubit_retry/struct.RetrySession.html#method.record_result)
 登记一次结果。`Waiting` 不会准入操作。在操作仍进行时再次调用 `begin_attempt`、没有对应准入就登记结果，
 或在会话终止后调用这两个方法，都是会 panic 的状态误用。会话返回 `Complete`、`Failed` 或准入错误后，
 调用方应停止继续驱动。会话取消应使用 `with_cancellation_token` 配置。取消仅在准入和失败处理边界检查，
@@ -261,7 +261,7 @@ fn main() {
 <!-- retry-example: kind=cargo features=async -->
 ```toml
 [dependencies]
-qubit-retry = { version = "0.26", features = ["async"] }
+qubit-retry = { version = "^0.27", features = ["async"] }
 ```
 
 `AsyncRetry` 返回标准库 `Future`，默认使用 `StdTimer`；调用方负责提供 executor。
@@ -342,7 +342,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 <!-- retry-example: kind=cargo features=tokio -->
 ```toml
 [dependencies]
-qubit-retry = { version = "0.26", features = ["tokio"] }
+qubit-retry = { version = "^0.27", features = ["tokio"] }
 ```
 
 运行后文的 `TokioRetry` 示例，还需为应用添加直接 Tokio 依赖：
@@ -356,7 +356,7 @@ cargo add tokio@1.52 --features rt,macros,time
 <!-- retry-example: kind=cargo features=worker -->
 ```toml
 [dependencies]
-qubit-retry = { version = "0.26", features = ["worker"] }
+qubit-retry = { version = "^0.27", features = ["worker"] }
 ```
 
 多个 feature 可以放入同一依赖的 `features` 数组。`WorkerRetry::new(&config).run()` 在协调工作线程期间会阻塞调用方，
@@ -828,7 +828,7 @@ Panic 捕获依赖栈展开，无法从进程 abort 中恢复。
 <!-- retry-example: kind=cargo features=serde -->
 ```toml
 [dependencies]
-qubit-retry = { version = "0.26", features = ["serde"] }
+qubit-retry = { version = "^0.27", features = ["serde"] }
 ```
 
 运行下面的 JSON 示例还需执行 `cargo add serde_json@1`。
@@ -985,7 +985,7 @@ fn main() {
 ## 延伸阅读与文档校验
 
 - [中文 README](../README.zh_CN.md) · [English README](../README.md)
-- [0.26.7 API 文档](https://docs.rs/qubit-retry/0.26.7/qubit_retry/)
+- [^0.27 API 文档](https://docs.rs/qubit-retry/0.27/qubit_retry/)
 - [设计文档](design.zh_CN.md) · [English user guide](user_guide.md)
 
 在仓库根目录运行 `python3 -B scripts/check_doc_examples.py`，可以编译并执行两种语言的 README

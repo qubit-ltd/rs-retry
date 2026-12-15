@@ -81,6 +81,11 @@ def extract(path):
     return result
 
 
+def minor_line(version: str) -> str:
+    """Return the x.y minor version prefix without patch."""
+    return ".".join(version.split(".")[:2])
+
+
 def cargo_dependency(example, version):
     """Validate the advertised dependency, including its declared feature set."""
     data = tomllib.loads(example["code"])
@@ -89,7 +94,8 @@ def cargo_dependency(example, version):
         dependency = {"version": dependency}
     if not isinstance(dependency, dict):
         raise ValueError("Cargo example requires [dependencies].qubit-retry")
-    expected = {version, ".".join(version.split(".")[:2])}
+    minor = minor_line(version)
+    expected = {f"^{minor}", minor, version}
     if dependency.get("version") not in expected:
         raise ValueError(f"Cargo example version must describe {version}")
     if set(dependency.get("features", [])) != set(example["features"]):
@@ -101,27 +107,29 @@ def cargo_dependency(example, version):
 
 def check_document_versions(root: Path, version: str) -> None:
     """Ensure version declarations and versioned API links match the package."""
-    declaration_pattern = re.compile(r"\*\*qubit-retry ([0-9]+\.[0-9]+\.[0-9]+)\*\*")
+    minor = minor_line(version)
+    expected_declaration = f"^{minor}"
+    declaration_pattern = re.compile(r"\*\*qubit-retry (\^?[0-9]+\.[0-9]+(?:\.[0-9]+)?)\*\*")
     api_pattern = re.compile(r"https://docs\.rs/qubit-retry/([^/]+)/qubit_retry/")
     for name in VERSIONED_DOCUMENTS:
         text = (root / name).read_text(encoding="utf-8")
         links = list(api_pattern.finditer(text))
         for link in links:
             line = text.count("\n", 0, link.start()) + 1
-            if link.group(1) != version:
-                raise ValueError(f"{name}:{line}: API link version {link.group(1)}; expected {version}")
+            if link.group(1) != minor:
+                raise ValueError(f"{name}:{line}: API link version {link.group(1)}; expected {minor}")
         if name not in VERSION_DECLARATIONS:
             continue
         declarations = list(declaration_pattern.finditer(text))
         if not declarations:
-            raise ValueError(f"{name}:1: missing qubit-retry version declaration; expected {version}")
+            raise ValueError(f"{name}:1: missing qubit-retry version declaration; expected {expected_declaration}")
         if len(declarations) != 1:
             line = text.count("\n", 0, declarations[1].start()) + 1
-            raise ValueError(f"{name}:{line}: repeated qubit-retry version declaration; expected exactly one {version}")
+            raise ValueError(f"{name}:{line}: repeated qubit-retry version declaration; expected exactly one {expected_declaration}")
         declaration = declarations[0]
         line = text.count("\n", 0, declaration.start()) + 1
-        if declaration.group(1) != version:
-            raise ValueError(f"{name}:{line}: declared version {declaration.group(1)}; expected {version}")
+        if declaration.group(1) != expected_declaration:
+            raise ValueError(f"{name}:{line}: declared version {declaration.group(1)}; expected {expected_declaration}")
 
 
 def consumer_manifest(root: Path, example: dict) -> str:
