@@ -40,9 +40,9 @@ dependencies = [
 
 [[package]]
 name = "qubit-atomic"
-version = "0.19.1"
+version = "0.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8ae637ccfde72033dcc98ac8545f405e7bbe24ce77932aa07acb737d6973a31"
+checksum = "8f459fb1971367c2e04dd039f68ed9c5a5d970f14ed367951cab0dd37b3f9767"
 dependencies = [
  "arc-swap",
  "portable-atomic",
@@ -50,9 +50,7 @@ dependencies = [
 
 [[package]]
 name = "qubit-budget"
-version = "0.10.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "219068feb6a5d20d85a3d286d98b2b65ef9eb2cc892e105fbf3ae53b126a1861"
+version = "0.11.0"
 dependencies = [
  "qubit-clock",
  "thiserror",
@@ -60,19 +58,20 @@ dependencies = [
 
 [[package]]
 name = "qubit-clock"
-version = "0.13.8"
+version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb3abdbbcae824018f603596acee48a0fe9473edde49b1c333863184b9d63c59"
+checksum = "c0c8be1696187486fae568a22ef9e6dbbaa81130420e27328b03d5635ca0d4a8"
 dependencies = [
+ "qubit-atomic",
  "qubit-collections",
  "thiserror",
 ]
 
 [[package]]
 name = "qubit-collections"
-version = "0.2.8"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9232700319ca90bc6dbbc9de15f7b5b5456abffb0a2f53b7f38f04fbcbcfccc8"
+checksum = "169854a5291bbf5e34508f2aa42a45bb4125b6cb7f4af49e95da046414fcf0ec"
 dependencies = [
  "hashbrown",
 ]

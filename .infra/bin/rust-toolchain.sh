@@ -46,7 +46,14 @@ esac
 project_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 config="$project_root/.infra/tools/defaults.toml"
 [[ -f $config ]] || fail "$config is missing; required field '$field'"
-if ! toolchain=$(python3 - "$config" "$field" <<'PY'
+if command -v python3 >/dev/null 2>&1; then
+  python_cmd=python3
+elif command -v python >/dev/null 2>&1; then
+  python_cmd=python
+else
+  fail 'Python 3.11 or later is required to read toolchain defaults'
+fi
+if ! toolchain=$("$python_cmd" - "$config" "$field" <<'PY'
 import sys
 import tomllib
 from pathlib import Path
@@ -69,8 +76,9 @@ fi
 
 command -v rustup >/dev/null 2>&1 || fail "rustup is not available on PATH"
 args=(toolchain install "$toolchain" --profile minimal)
-for component in "${components[@]}"; do args+=(--component "$component"); done
-for target in "${targets[@]}"; do args+=(--target "$target"); done
+# Bash 3.2 treats empty arrays as unset under set -u.
+for component in ${components[@]+"${components[@]}"}; do args+=(--component "$component"); done
+for target in ${targets[@]+"${targets[@]}"}; do args+=(--target "$target"); done
 if ! rustup "${args[@]}"; then
   fail "rustup failed to install toolchain '$toolchain'"
 fi
