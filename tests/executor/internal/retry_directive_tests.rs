@@ -9,9 +9,9 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicU32;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
+
+use qubit_atomic::Atomic;
 
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;
@@ -46,7 +46,7 @@ impl RetryObserver<TestError> for HintRecordingObserver {
 #[test]
 fn test_retry_directive_records_retry_hint_and_resolved_delay() {
     let recorded = Arc::new(Mutex::new(None));
-    let attempts = AtomicU32::new(0);
+    let attempts = Atomic::<u32>::new(0);
     let policy = RetryPolicy::builder()
         .max_attempts(2)
         .backoff(BackoffPolicy::fixed(Duration::ZERO).ignore_retry_after())
@@ -60,7 +60,7 @@ fn test_retry_directive_records_retry_hint_and_resolved_delay() {
         .expect("valid config");
     let result = Retry::new(&config)
         .run(|| {
-            if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+            if attempts.fetch_inc() == 0 {
                 Err(TestError("retry"))
             } else {
                 Ok(())

@@ -10,9 +10,9 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
+
+use qubit_atomic::Atomic;
 
 use qubit_clock::ClockDomain;
 use qubit_clock::ManualMonotonicClock;
@@ -179,7 +179,7 @@ impl MonotonicClock for SessionClock {
 /// A synchronous wait advances time immediately or requests cancellation.
 struct SessionTimer {
     clock: SessionClock,
-    registrations: AtomicUsize,
+    registrations: Atomic<usize>,
     cancel_on_wait: Option<RetryCancellationToken>,
 }
 
@@ -191,7 +191,7 @@ impl SessionTimer {
                 current: Mutex::new(MonotonicInstant::new(ClockDomain::new(), Duration::from_secs(1))),
                 scripted: Mutex::new(VecDeque::new()),
             },
-            registrations: AtomicUsize::new(0),
+            registrations: Atomic::<usize>::new(0),
             cancel_on_wait,
         }
     }
@@ -214,7 +214,7 @@ impl Timer for SessionTimer {
     /// Simulates a registered wait after checking the deadline domain.
     fn at(&self, deadline: MonotonicInstant) -> Result<TimerFuture, TimeError> {
         deadline.validate_domain(self.clock.domain())?;
-        self.registrations.fetch_add(1, Ordering::SeqCst);
+        self.registrations.fetch_inc();
         self.elapse(deadline);
         Ok(Box::pin(async { Ok(()) }))
     }
@@ -364,11 +364,7 @@ fn run_scenario(session: bool, scenario: &str) -> (u32, String, Vec<String>) {
                     };
                     assert_eq!(due.duration_since(before).expect("same clock domain"), expected_delay);
                     assert_eq!(timer.clock.now(), before, "record_result must not advance time");
-                    assert_eq!(
-                        timer.registrations.load(Ordering::SeqCst),
-                        0,
-                        "session must not register a timer"
-                    );
+                    assert_eq!(timer.registrations.load(), 0, "session must not register a timer");
                     timer.elapse(due);
                     if scenario == "budget" {
                         timer.elapse(due.checked_add(Duration::from_secs(2)).expect("valid instant"));

@@ -6,9 +6,9 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
+
+use qubit_atomic::Atomic;
 
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;
@@ -23,7 +23,7 @@ use qubit_retry::RetryObserver;
 
 struct CancelBefore {
     token: RetryCancellationToken,
-    callbacks: Arc<AtomicUsize>,
+    callbacks: Arc<Atomic<usize>>,
 }
 
 impl RetryObserver<&'static str> for CancelBefore {
@@ -31,7 +31,7 @@ impl RetryObserver<&'static str> for CancelBefore {
         assert_eq!(context.attempts(), 0);
         assert_eq!(context.current_attempt().expect("candidate").get(), 1);
         assert_eq!(context.current_hard_attempt_timeout(), None);
-        self.callbacks.fetch_add(1, Ordering::SeqCst);
+        self.callbacks.fetch_inc();
         self.token.cancel();
     }
 }
@@ -39,8 +39,8 @@ impl RetryObserver<&'static str> for CancelBefore {
 #[test]
 fn test_before_attempt_cancellation_does_not_admit_operation() {
     let token = RetryCancellationToken::new();
-    let callbacks = Arc::new(AtomicUsize::new(0));
-    let operations = AtomicUsize::new(0);
+    let callbacks = Arc::new(Atomic::<usize>::new(0));
+    let operations = Atomic::<usize>::new(0);
     let retry = RetryConfig::<&'static str>::builder()
         .observer(CancelBefore {
             token: token.clone(),
@@ -51,12 +51,12 @@ fn test_before_attempt_cancellation_does_not_admit_operation() {
     let error = Retry::new(&retry)
         .cancellation_token(token)
         .run(|| {
-            operations.fetch_add(1, Ordering::SeqCst);
+            operations.fetch_inc();
             Ok::<(), &'static str>(())
         })
         .expect_err("before-attempt cancellation should stop the flow");
-    assert_eq!(callbacks.load(Ordering::SeqCst), 1);
-    assert_eq!(operations.load(Ordering::SeqCst), 0);
+    assert_eq!(callbacks.load(), 1);
+    assert_eq!(operations.load(), 0);
     assert_eq!(error.context().attempts(), 0);
     assert!(matches!(
         error.reason(),

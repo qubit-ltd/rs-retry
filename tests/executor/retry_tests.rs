@@ -10,8 +10,8 @@
 
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+
+use qubit_atomic::Atomic;
 
 use qubit_retry::AttemptFailure;
 use qubit_retry::Retry;
@@ -35,18 +35,18 @@ fn test_retry_clone_does_not_require_a_cloneable_error() {
 
 #[test]
 fn test_retry_clone_shares_callbacks_but_not_attempt_state() {
-    let rules = Arc::new(AtomicUsize::new(0));
-    let observers = Arc::new(AtomicUsize::new(0));
+    let rules = Arc::new(Atomic::<usize>::new(0));
+    let observers = Arc::new(Atomic::<usize>::new(0));
     let rule_counter = Arc::clone(&rules);
     let observer_counter = Arc::clone(&observers);
     let original = RetryConfig::<NonCloneError>::builder()
         .max_attempts(2)
         .rule(move |_: &AttemptFailure<NonCloneError>, _: &RetryContext| {
-            rule_counter.fetch_add(1, Ordering::SeqCst);
+            rule_counter.fetch_inc();
             RetryDecision::Retry
         })
         .observer(move |_: &AttemptFailure<NonCloneError>, _: &RetryContext| {
-            observer_counter.fetch_add(1, Ordering::SeqCst);
+            observer_counter.fetch_inc();
         })
         .build()
         .expect("valid config");
@@ -64,6 +64,6 @@ fn test_retry_clone_shares_callbacks_but_not_attempt_state() {
         assert_eq!(*success.value(), 42);
     }
 
-    assert_eq!(rules.load(Ordering::SeqCst), 2);
-    assert_eq!(observers.load(Ordering::SeqCst), 2);
+    assert_eq!(rules.load(), 2);
+    assert_eq!(observers.load(), 2);
 }

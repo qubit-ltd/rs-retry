@@ -8,9 +8,9 @@
 //! Terminal accounting at each user-controlled callback boundary.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicU8;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
+
+use qubit_atomic::Atomic;
 
 use qubit_clock::ClockDomain;
 use qubit_clock::ManualMonotonicClock;
@@ -43,7 +43,7 @@ struct CancellingControl {
     clock: Arc<ManualMonotonicClock>,
     token: RetryCancellationToken,
     phase: RetryCallbackPhase,
-    fault: Option<(Arc<AtomicU8>, u8, bool)>,
+    fault: Option<(Arc<Atomic<u8>>, u8, bool)>,
 }
 
 impl CancellingControl {
@@ -53,7 +53,7 @@ impl CancellingControl {
             self.clock.advance(Duration::from_secs(7)).expect("valid advance");
             self.token.cancel();
             if let Some((state, mode, panic_after)) = &self.fault {
-                state.store(*mode, Ordering::SeqCst);
+                state.store(*mode);
                 assert!(!panic_after, "control callback panic after invalidating its clock");
             }
         }
@@ -186,7 +186,7 @@ async fn test_regression_control_cancellation_refreshes_async_context() {
 struct InvalidatingClock {
     base: Arc<ManualMonotonicClock>,
     foreign_domain: ClockDomain,
-    mode: Arc<AtomicU8>,
+    mode: Arc<Atomic<u8>>,
 }
 
 impl MonotonicClock for InvalidatingClock {
@@ -195,7 +195,7 @@ impl MonotonicClock for InvalidatingClock {
     }
 
     fn now(&self) -> MonotonicInstant {
-        match self.mode.load(Ordering::SeqCst) {
+        match self.mode.load() {
             1 => MonotonicInstant::new(self.domain(), Duration::ZERO),
             2 => MonotonicInstant::new(self.foreign_domain, Duration::from_secs(8)),
             _ => self.base.now(),
@@ -231,7 +231,7 @@ fn invalid_clock_case(
     let clock = InvalidatingClock {
         base: Arc::clone(&base),
         foreign_domain: ManualMonotonicClock::new_shared().domain(),
-        mode: Arc::new(AtomicU8::new(0)),
+        mode: Arc::new(Atomic::<u8>::new(0)),
     };
     let token = RetryCancellationToken::new();
     let retry = build_case(CancellingControl {
