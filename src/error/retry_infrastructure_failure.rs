@@ -14,6 +14,10 @@ use super::WorkerStopTrigger;
 
 /// Infrastructure failure that prevented safe retry-flow continuation.
 ///
+/// This public enum is `#[non_exhaustive]` because its variants can vary by
+/// Cargo feature and may grow in future releases. Downstream matches must keep
+/// a wildcard arm such as `_ => ...`.
+///
 /// # Examples
 /// ```
 /// use qubit_retry::RetryInfrastructureFailure;
@@ -37,6 +41,7 @@ use super::WorkerStopTrigger;
 /// assert_eq!(failure.worker_stop_trigger(), Some(WorkerStopTrigger::Cancellation));
 /// # }
 /// ```
+#[non_exhaustive]
 #[must_use]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RetryInfrastructureFailure {

@@ -13,7 +13,7 @@ Qubit Retry 是一个 Rust 重试库，适用于存储读取、客户端重连�
 
 ## 安装
 
-需要 **Rust 1.94 或更新版本**。Cargo 包名为 `qubit-retry`，Rust 代码中使用
+需要 **Rust <!-- rust-version -->1.100.1<!-- /rust-version --> 或更新版本**。Cargo 包名为 `qubit-retry`，Rust 代码中使用
 `qubit_retry` 导入。同步执行无需开启任何可选 feature。
 
 <!-- retry-example: kind=cargo features=none -->

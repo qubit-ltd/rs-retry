@@ -135,7 +135,7 @@ impl<'a, E: 'static> Retry<'a, E> {
     /// The successful value with its frozen context and completion diagnostics.
     ///
     /// # Errors
-    /// Returns the terminal attempt, cancellation, timeout, budget, callback,
+    /// Returns the terminal attempt, cancellation, budget, callback,
     /// or infrastructure failure with its context.
     ///
     /// # Panics

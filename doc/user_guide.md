@@ -2,7 +2,7 @@
 
 [简体中文](user_guide.zh_CN.md) · [README](../README.md) · [API reference](https://docs.rs/qubit-retry/0.27/qubit_retry/)
 
-This guide covers **qubit-retry ^0.27** and requires **Rust 1.94+**. It is for
+This guide covers **qubit-retry ^0.27** and requires **Rust <!-- rust-version -->1.100.1<!-- /rust-version -->+**. It is for
 Rust developers adding retries to clients, storage access, or reconnect loops.
 You supply the operation and decide which failures are safe to retry.
 
@@ -151,6 +151,9 @@ Cancellation, hard timeouts, or infrastructure failures can stop execution at
 control boundaries. A scheduled retry is provisional: later checks can still
 prevent it from starting. `context.attempts()` counts admissions;
 `current_attempt()` may also describe an upcoming attempt during a callback.
+`RetryInfrastructureFailure` is `#[non_exhaustive]` because variants can vary
+by feature and grow over time; downstream matches must retain a wildcard arm
+such as `_ => ...`.
 
 Defaults are **three total attempts, immediate backoff, no elapsed budgets, and
 abort for unclassified application errors**. A default configuration alone does not
@@ -358,6 +361,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+When `hard_attempt_timeout` is enabled, return `RetryDecision::UseDefault` for
+non-`AttemptFailure::Error` variants. This preserves the default
+`RetryErrorReason::TimedOut { scope: Attempt }` result; `_ => RetryDecision::Abort`
+rewrites that timeout as `Aborted`.
 
 The first future returns a retryable client error. After a 5 ms delay, the
 closure makes a fresh future and the second attempt succeeds. The response

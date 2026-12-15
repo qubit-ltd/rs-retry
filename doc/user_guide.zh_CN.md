@@ -2,7 +2,7 @@
 
 [English](user_guide.md) · [README](../README.zh_CN.md) · [API 文档](https://docs.rs/qubit-retry/0.27/qubit_retry/)
 
-本手册适用于 **qubit-retry ^0.27**，需要 **Rust 1.94 或更新版本**，
+本手册适用于 **qubit-retry ^0.27**，需要 **Rust <!-- rust-version -->1.100.1<!-- /rust-version --> 或更新版本**，
 面向需要为客户端、存储访问或重连循环添加重试能力的 Rust 开发者。
 业务操作由你提供，哪些错误可以安全重试也由业务决定。
 
@@ -144,6 +144,8 @@ snapshot-v2, attempts=3
 取消、硬超时或基础设施错误也可能在控制边界终止流程。发出调度通知后，
 仍可能因后续检查不通过而取消下一次尝试。`context.attempts()` 统计已经准入的次数；
 `current_attempt()` 在回调中也可能指即将开始、尚未计数的尝试。
+`RetryInfrastructureFailure` 是 `#[non_exhaustive]` 枚举，因为变体可能随 feature
+而异，也可能在未来增加；下游匹配必须保留 `_ => ...` 这样的通配分支。
 
 默认配置为：**总共最多三次尝试、立即退避、不设耗时预算，未分类业务错误直接终止**。
 仅创建默认配置，并不会让失败自动重试。每次 `run` 都创建独立计量与退避状态。
@@ -332,6 +334,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+启用 `hard_attempt_timeout` 时，遇到非 `AttemptFailure::Error` 变体应返回
+`RetryDecision::UseDefault`，以保留默认的
+`RetryErrorReason::TimedOut { scope: Attempt }` 语义；`_ => RetryDecision::Abort`
+会把该超时改写为 `Aborted`。
 
 第一次 future 返回可重试的客户端错误；等待 5 ms 后，执行器通过闭包创建新的 future，
 第二次返回成功。响应数组只模拟客户端行为，不负责安排重试。

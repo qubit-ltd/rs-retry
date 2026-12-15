@@ -41,7 +41,8 @@ use crate::RetryErrorReason;
 pub trait RetryObserver<E>: Send + Sync + 'static {
     /// Observes a successful flow with its frozen terminal context.
     ///
-    /// Called once in registration order before `run` returns `Ok`. This
+    /// Called once in registration order before a `run` execution or
+    /// `RetrySession` completes successfully. This
     /// synchronous callback must remain short and nonblocking. Its elapsed
     /// time is excluded from `context`; a panic becomes an attached completion
     /// diagnostic and does not replace the successful result.
@@ -55,10 +56,12 @@ pub trait RetryObserver<E>: Send + Sync + 'static {
 
     /// Observes a terminal failure with its frozen context.
     ///
-    /// Called once in registration order before `run` returns `Err`, including
+    /// Called once in registration order before a `run` execution or
+    /// `RetrySession` completes with an error, including
     /// failures before any attempt is admitted. A panic is attached as a
     /// completion diagnostic while later observers still run; it does not
-    /// change `failure` or trigger retries or another terminal notification.
+    /// change the terminal reason or trigger retries or another terminal
+    /// notification.
     /// This synchronous callback must remain short and nonblocking. Its time
     /// is excluded from `context` and cannot be interrupted by retry timeouts.
     /// Operation panics, dropped async futures and process aborts do not

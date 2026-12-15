@@ -15,7 +15,7 @@ with execution details.
 
 ## Installation
 
-Requires **Rust 1.94+**. The Cargo package is `qubit-retry`; import it as
+Requires **Rust <!-- rust-version -->1.100.1<!-- /rust-version -->+**. The Cargo package is `qubit-retry`; import it as
 `qubit_retry` in Rust. Synchronous execution needs no optional features.
 
 <!-- retry-example: kind=cargo features=none -->
