@@ -165,6 +165,10 @@ impl<'a, E: 'static> TokioRetry<'a, E> {
     /// # Panics
     /// Operation panics unwind through the caller. Polling this future outside
     /// a Tokio runtime with an enabled time driver may also panic.
+    #[allow(
+        clippy::result_large_err,
+        reason = "the public error intentionally retains lossless terminal context"
+    )]
     pub async fn run<T, F, Fut>(&self, mut operation: F) -> Result<RetrySuccess<T>, RetryError<E>>
     where
         F: FnMut() -> Fut,
@@ -201,6 +205,10 @@ impl<'a, E: 'static> TokioRetry<'a, E> {
     /// # Panics
     /// Operation panics unwind through the caller. Polling this future outside
     /// a Tokio runtime with an enabled time driver may also panic.
+    #[allow(
+        clippy::result_large_err,
+        reason = "the public error intentionally retains lossless terminal context"
+    )]
     pub async fn run_with_attempt<T, F, Fut>(&self, operation: F) -> Result<RetrySuccess<T>, RetryError<E>>
     where
         F: FnMut(NonZeroU32) -> Fut,
