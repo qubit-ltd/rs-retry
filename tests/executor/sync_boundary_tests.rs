@@ -7,9 +7,9 @@
 // =============================================================================
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
+
+use qubit_atomic::Atomic;
 
 use qubit_clock::ClockDomain;
 use qubit_clock::ManualMonotonicClock;
@@ -147,7 +147,7 @@ fn test_sync_facade_reports_timer_and_budget_boundaries() {
         }
     ));
 
-    let attempts = AtomicU32::new(0);
+    let attempts = Atomic::<u32>::new(0);
     let config4 = RetryConfig::<TestError>::builder()
         .policy(retry_once_policy())
         .rule(|_: &AttemptFailure<TestError>, _: &RetryContext| RetryDecision::RetryWithHint(Duration::ZERO))
@@ -156,7 +156,7 @@ fn test_sync_facade_reports_timer_and_budget_boundaries() {
         .expect("valid config");
     let hinted_retry = Retry::new(&config4)
         .run(|| {
-            if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+            if attempts.fetch_inc() == 0 {
                 Err(TestError("retry"))
             } else {
                 Ok(17_u32)
@@ -165,7 +165,7 @@ fn test_sync_facade_reports_timer_and_budget_boundaries() {
         .unwrap();
     assert_eq!(*hinted_retry.value(), 17);
 
-    let attempts = AtomicU32::new(0);
+    let attempts = Atomic::<u32>::new(0);
     let config5 = RetryConfig::<TestError>::builder()
         .policy(retry_once_policy())
         .rule(|_: &AttemptFailure<TestError>, _: &RetryContext| RetryDecision::RetryWithJitteredHint(Duration::ZERO))
@@ -173,7 +173,7 @@ fn test_sync_facade_reports_timer_and_budget_boundaries() {
         .expect("valid config");
     let jittered_retry = Retry::new(&config5)
         .run(|| {
-            if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+            if attempts.fetch_inc() == 0 {
                 Err(TestError("retry"))
             } else {
                 Ok(19_u32)
@@ -182,23 +182,23 @@ fn test_sync_facade_reports_timer_and_budget_boundaries() {
         .expect("jittered hint retry should succeed");
     assert_eq!(*jittered_retry.value(), 19);
 
-    let callback_count = Arc::new(AtomicU32::new(0));
+    let callback_count = Arc::new(Atomic::<u32>::new(0));
     let callback_count_for_observer = Arc::clone(&callback_count);
     let observer_config = RetryConfig::<TestError>::builder()
         .max_attempts(1)
         .observer(move |_: &AttemptFailure<TestError>, _: &RetryContext| {
-            callback_count_for_observer.fetch_add(1, Ordering::SeqCst);
+            callback_count_for_observer.fetch_inc();
         })
         .build()
         .expect("valid config");
     let _ = Retry::new(&observer_config).run(|| Err::<(), _>(TestError("observed")));
-    assert_eq!(callback_count.load(Ordering::SeqCst), 1);
+    assert_eq!(callback_count.load(), 1);
 }
 
 /// Changes only the commitment sample, after the control callback refresh.
 struct CommitRegressingClock {
     domain: ClockDomain,
-    samples: AtomicU32,
+    samples: Atomic<u32>,
 }
 
 impl MonotonicClock for CommitRegressingClock {
@@ -206,7 +206,7 @@ impl MonotonicClock for CommitRegressingClock {
         self.domain
     }
     fn now(&self) -> MonotonicInstant {
-        let sample = self.samples.fetch_add(1, Ordering::SeqCst);
+        let sample = self.samples.fetch_inc();
         MonotonicInstant::new(
             self.domain,
             if sample < 3 {
@@ -239,7 +239,7 @@ fn test_sync_commit_revalidates_clock_before_counting_operation() {
     let error = Retry::new(&config6)
         .timer(Arc::new(CommitRegressingClock {
             domain: ClockDomain::new(),
-            samples: AtomicU32::new(0),
+            samples: Atomic::<u32>::new(0),
         }))
         .run(|| -> Result<(), TestError> { panic!("invalid commitment must not start user code") })
         .unwrap_err();
