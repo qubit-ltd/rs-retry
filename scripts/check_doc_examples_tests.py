@@ -73,22 +73,30 @@ class ExampleContractTests(unittest.TestCase):
         example = self.parse(f"<!-- retry-example: {annotation} -->\n```rust\nfn main() {{}}\n```\n")[0]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "Cargo.toml").write_text('[package]\nversion = "0.26.0"\n', encoding="utf-8")
+            (root / "Cargo.toml").write_text('[package]\nversion = "0.26.0"\n[dependencies]\nqubit-clock = { version = "^0.14" }\ntokio = "^1.54"\n', encoding="utf-8")
             return MODULE.consumer_manifest(root, example)
 
     def test_consumer_manifest_adds_declared_clock_dependency(self):
         manifest = self.consumer_manifest("kind=run features=none deps=clock")
-        self.assertIn('qubit-clock = "0.13"', manifest)
-        self.assertIn('serde_json = "1"', manifest)
+        self.assertIn('qubit-clock = "^0.14"', manifest)
+        self.assertNotIn('serde_json = "1"', manifest)
 
     def test_consumer_manifest_adds_test_util_clock_dependency(self):
         manifest = self.consumer_manifest("kind=run features=none deps=clock-test-util")
-        self.assertIn('qubit-clock = { version = "0.13", features = ["test-util"] }', manifest)
+        self.assertIn('qubit-clock = { version = "^0.14", features = ["test-util"] }', manifest)
 
     def test_consumer_manifest_preserves_tokio_fixture(self):
         manifest = self.consumer_manifest("kind=run features=tokio")
-        self.assertIn('tokio = { version = "1.52", features = ["rt", "macros", "time"] }', manifest)
-        self.assertIn('serde_json = "1"', manifest)
+        self.assertIn('tokio = { version = "^1.54", features = ["rt", "macros", "time"] }', manifest)
+        self.assertNotIn('serde_json = "1"', manifest)
+
+    def test_serde_dependency_only_for_run_serde_examples(self):
+        self.assertIn('serde_json = "1"', self.consumer_manifest("kind=run features=serde"))
+        example = {"kind": "cargo", "features": ["serde"], "deps": []}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "Cargo.toml").write_text('[dependencies]\nqubit-clock = "^0.14"\ntokio = "^1.54"\n', encoding="utf-8")
+            self.assertNotIn('serde_json = "1"', MODULE.consumer_manifest(root, example))
 
     def test_bilingual_retry_session_guides_declare_test_clock_dependency(self):
         root = Path(__file__).parents[1]
@@ -105,7 +113,7 @@ class ExampleContractTests(unittest.TestCase):
                     section[example_annotation:section.index("\n", example_annotation)],
                     "<!-- retry-example: kind=run features=none deps=clock-test-util -->",
                 )
-                self.assertIn("cargo add qubit-clock@0.13 --features test-util", section[:example_annotation])
+                self.assertIn("cargo add qubit-clock@0.14 --features test-util", section[:example_annotation])
 
     def test_rust_modifiers_cannot_silently_skip_validation(self):
         with self.assertRaisesRegex(ValueError, "unsupported.*fence"):
@@ -217,8 +225,9 @@ class FetchExecutionTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        (self.root / "Cargo.toml").write_text('[package]\nversion = "0.26.0"\n', encoding="utf-8")
+        (self.root / "Cargo.toml").write_text('[package]\nversion = "0.26.0"\n[dependencies]\nqubit-clock = "^0.14"\ntokio = { version = "^1.54" }\n', encoding="utf-8")
         (self.root / "Cargo.lock").write_text("version = 4\n", encoding="utf-8")
+        (self.root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "stable"\n', encoding="utf-8")
         for name in MODULE.VERSIONED_DOCUMENTS:
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -238,6 +247,7 @@ class FetchExecutionTests(unittest.TestCase):
 
         def run(command, **kwargs):
             calls.append((command, kwargs))
+            self.assertEqual((kwargs["cwd"] / "rust-toolchain.toml").read_bytes(), (self.root / "rust-toolchain.toml").read_bytes())
             result = run_results[len(calls) - 1] if len(calls) <= len(run_results) else subprocess.CompletedProcess(command, 0, "")
             return result
 

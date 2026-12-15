@@ -134,20 +134,32 @@ def check_document_versions(root: Path, version: str) -> None:
 
 def consumer_manifest(root: Path, example: dict) -> str:
     """Build the smallest consumer manifest required by one documentation example."""
+    dependencies = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8")).get("dependencies", {})
+
+    def dependency_version(name):
+        dependency = dependencies.get(name)
+        version = dependency.get("version") if isinstance(dependency, dict) else dependency
+        if not isinstance(version, str):
+            raise ValueError(f"Cargo.toml must declare a version for {name}")
+        return version
+
+    clock_version = dependency_version("qubit-clock") if example["deps"] else None
+    tokio_version = dependency_version("tokio") if example["kind"] == "run" and "tokio" in example["features"] else None
     manifest = (
         '[package]\nname = "retry-doc-example"\nversion = "0.0.0"\nedition = "2024"\n'
         '[dependencies]\nqubit-retry = { path = ' + json.dumps(str(root)) +
         ', default-features = false, features = ' + json.dumps(example["features"]) + ' }\n'
     )
     if "clock-test-util" in example["deps"]:
-        manifest += 'qubit-clock = { version = "0.13", features = ["test-util"] }\n'
+        manifest += 'qubit-clock = { version = ' + json.dumps(clock_version) + ', features = ["test-util"] }\n'
     elif "clock" in example["deps"]:
-        manifest += 'qubit-clock = "0.13"\n'
+        manifest += 'qubit-clock = ' + json.dumps(clock_version) + '\n'
     if "futures-executor" in example["deps"]:
         manifest += 'futures-executor = "0.3"\n'
-    manifest += 'serde_json = "1"\n'
-    if "tokio" in example["features"]:
-        manifest += 'tokio = { version = "1.52", features = ["rt", "macros", "time"] }\n'
+    if example["kind"] == "run" and "serde" in example["features"]:
+        manifest += 'serde_json = "1"\n'
+    if example["kind"] == "run" and "tokio" in example["features"]:
+        manifest += 'tokio = { version = ' + json.dumps(tokio_version) + ', features = ["rt", "macros", "time"] }\n'
     return manifest
 
 
@@ -174,6 +186,9 @@ def run_examples(root, fetch=False):
                 # Reuse the verified dependency resolution, including locked yanked versions.
                 # Cargo prunes unused development dependencies for each consumer.
                 shutil.copyfile(root / "Cargo.lock", consumer / "Cargo.lock")
+                toolchain = root / "rust-toolchain.toml"
+                if toolchain.exists():
+                    shutil.copyfile(toolchain, consumer / "rust-toolchain.toml")
                 code = example["code"] if example["kind"] == "run" else "fn main() {}\n"
                 (consumer / "src/main.rs").write_text(code, encoding="utf-8")
                 env = os.environ.copy()

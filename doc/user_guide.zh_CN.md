@@ -183,7 +183,7 @@ snapshot-v2, attempts=3
 示例用手动时钟避免真实等待，需要把 `qubit-clock` 添加为直接依赖并开启测试工具：
 
 ```bash
-cargo add qubit-clock@0.13 --features test-util
+cargo add qubit-clock@0.14 --features test-util
 ```
 
 <!-- retry-example: kind=run features=none deps=clock-test-util -->
@@ -355,7 +355,7 @@ qubit-retry = { version = "^0.27", features = ["tokio"] }
 运行后文的 `TokioRetry` 示例，还需为应用添加直接 Tokio 依赖：
 
 ```bash
-cargo add tokio@1.52 --features rt,macros,time
+cargo add tokio@1.54 --features rt,macros,time
 ```
 
 工作线程示例需要开启 `worker`：
@@ -880,7 +880,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 下面的示例需要直接依赖 `qubit-clock` 并开启测试工具：
 
 ```bash
-cargo add qubit-clock@0.13 --features test-util
+cargo add qubit-clock@0.14 --features test-util
 ```
 
 通过推进手动时钟，可以分别验证操作耗时与总耗时，无需真实等待：
