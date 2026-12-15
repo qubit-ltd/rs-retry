@@ -381,23 +381,18 @@ fn observe_worker_exit<E>(
     if joined {
         return Ok(true);
     }
+    if grace.is_zero() {
+        return drain_ready_worker_exit(receiver);
+    }
     let deadline = Instant::now().checked_add(grace);
     loop {
-        let event = if grace.is_zero() {
-            match receiver.try_recv() {
-                Ok(event) => event,
-                Err(mpsc::TryRecvError::Empty) => return Ok(false),
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    return Err(mpsc::RecvError);
-                }
-            }
-        } else if let Some(deadline) = deadline {
+        let event = if let Some(deadline) = deadline {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                return Ok(false);
+                return drain_ready_worker_exit(receiver);
             };
             match receiver.recv_timeout(remaining) {
                 Ok(event) => event,
-                Err(mpsc::RecvTimeoutError::Timeout) => return Ok(false),
+                Err(mpsc::RecvTimeoutError::Timeout) => return drain_ready_worker_exit(receiver),
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     return Err(mpsc::RecvError);
                 }
@@ -411,6 +406,20 @@ fn observe_worker_exit<E>(
     }
 }
 
+/// Drains queued worker events after grace expiry, preserving any queued join proof.
+fn drain_ready_worker_exit<E>(
+    receiver: &mpsc::Receiver<WorkerEvent<E>>,
+) -> Result<bool, mpsc::RecvError> {
+    loop {
+        match receiver.try_recv() {
+            Ok(WorkerEvent::Joined(_)) => return Ok(true),
+            Ok(_) => {}
+            Err(mpsc::TryRecvError::Disconnected) => return Err(mpsc::RecvError),
+            Err(mpsc::TryRecvError::Empty) => return Ok(false),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -419,11 +428,12 @@ mod tests {
     use std::time::Duration;
 
     use super::FAIL_REAPER_SPAWN;
-    use super::WorkerEvent;
-    use super::WorkerWake;
+    use super::drain_ready_worker_exit;
     use super::observe_worker_exit;
     use super::stop_worker;
     use super::wait_for_worker;
+    use super::WorkerEvent;
+    use super::WorkerWake;
     use crate::AttemptCancellationToken;
     use crate::AttemptFailure;
     use crate::RetryCancellationToken;
@@ -566,6 +576,32 @@ mod tests {
         assert!(!observe_worker_exit(&receiver, Duration::ZERO, false).expect("channel open"));
         sender.send(WorkerEvent::Joined(Ok(()))).expect("receiver alive");
         assert!(observe_worker_exit(&receiver, Duration::ZERO, false).expect("channel open"));
+    }
+
+    #[test]
+    fn test_worker_exit_drain_preserves_queued_join_after_grace_expiry() {
+        for _expired_grace in [Duration::from_secs(1), Duration::from_nanos(1)] {
+            let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
+            sender.send(WorkerEvent::Joined(Ok(()))).expect("receiver alive");
+            assert_eq!(drain_ready_worker_exit(&receiver), Ok(true));
+
+            let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
+            sender.send(WorkerEvent::Completed(Ok(()))).expect("receiver alive");
+            sender.send(WorkerEvent::Wake).expect("receiver alive");
+            sender.send(WorkerEvent::Joined(Ok(()))).expect("receiver alive");
+            assert_eq!(drain_ready_worker_exit(&receiver), Ok(true));
+
+            let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
+            drop(sender);
+            assert_eq!(drain_ready_worker_exit(&receiver), Err(mpsc::RecvError));
+
+            let (sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
+            sender.send(WorkerEvent::Wake).expect("receiver alive");
+            assert_eq!(drain_ready_worker_exit(&receiver), Ok(false));
+
+            let (_sender, receiver) = mpsc::channel::<WorkerEvent<()>>();
+            assert_eq!(drain_ready_worker_exit(&receiver), Ok(false));
+        }
     }
 
     /// Disconnection during any grace mode is infrastructure failure, never

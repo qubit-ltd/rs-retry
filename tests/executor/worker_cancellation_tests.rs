@@ -54,7 +54,7 @@ fn join_runner_before_watchdog(runner: JoinHandle<()>) {
             started.elapsed() < Duration::from_secs(2),
             "worker retry runner failed to exit before watchdog"
         );
-        thread::sleep(Duration::from_millis(1));
+        thread::yield_now();
     }
     runner.join().expect("worker retry runner should not panic");
 }
@@ -179,6 +179,7 @@ impl RetryObserver<TestError> for CountAttemptFailed {
 /// Verifies the legacy no-token worker path still waits for its timer.
 #[test]
 fn test_worker_backoff_without_cancellation_token_reaches_next_attempt() {
+    run_worker_test(|| {
     let operation_calls = Arc::new(Atomic::<usize>::new(0));
     let runner_operation_calls = Arc::clone(&operation_calls);
     let (registered_sender, registered_receiver) = mpsc::channel();
@@ -228,6 +229,8 @@ fn test_worker_backoff_without_cancellation_token_reaches_next_attempt() {
     assert_eq!(*success.value(), 42);
     assert_eq!(success.context().attempts(), 2);
     assert_eq!(operation_calls.load(), 2);
+
+    });
 }
 
 /// Verifies pre-cancellation prevents worker construction and operation start.
@@ -371,6 +374,7 @@ fn test_worker_attempt_cancellation_discards_late_error() {
 /// Verifies non-cooperative cancellation retains the active worker scope.
 #[test]
 fn test_worker_cancellation_reports_still_running_with_cancellation_trigger() {
+    run_worker_test(|| {
     let cancellation = RetryCancellationToken::new();
     let operation_cancellation = cancellation.clone();
     let operation_calls = Arc::new(Atomic::<usize>::new(0));
@@ -433,11 +437,14 @@ fn test_worker_cancellation_reports_still_running_with_cancellation_trigger() {
     assert_eq!(operation_calls.load(), 2);
     assert_eq!(failed_observer_calls.load(), 1);
     assert_eq!(rule_calls.load(), 1);
+
+    });
 }
 
 /// Verifies cancellation wins when a pending backoff timer also becomes ready.
 #[test]
 fn test_worker_backoff_cancellation_wins_over_timer_completion() {
+    run_worker_test(|| {
     let cancellation = RetryCancellationToken::new();
     let runner_cancellation = cancellation.clone();
     let operation_calls = Arc::new(Atomic::<usize>::new(0));
@@ -500,11 +507,14 @@ fn test_worker_backoff_cancellation_wins_over_timer_completion() {
     assert_eq!(error.context().next_delay(), Some(Duration::from_secs(4)));
     assert_eq!(error.context().retry_after_hint(), Some(Duration::from_secs(4)));
     assert_eq!(operation_calls.load(), 1);
+
+    });
 }
 
 /// Verifies registration-time cancellation wins over the timer error.
 #[test]
 fn test_worker_backoff_registration_cancellation_wins_over_timer_failure() {
+    run_worker_test(|| {
     let delay = Duration::from_secs(4);
     let cancellation = RetryCancellationToken::new();
     let registrations = Arc::new(Atomic::<usize>::new(0));
@@ -538,18 +548,26 @@ fn test_worker_backoff_registration_cancellation_wins_over_timer_failure() {
     assert_eq!(error.context().current_attempt(), None);
     assert_eq!(error.context().next_delay(), Some(delay));
     assert_eq!(error.context().retry_after_hint(), Some(delay));
+
+    });
 }
 
 /// Verifies a blocked worker retains the attempt-timeout stop trigger.
 #[test]
 fn test_worker_still_running_retains_attempt_timeout_trigger() {
+    run_worker_test(|| {
     assert_blocked_worker_timeout_trigger(RetryTimeoutScope::Attempt, WorkerStopTrigger::AttemptTimeout);
+
+    });
 }
 
 /// Verifies a blocked worker retains the flow-timeout stop trigger.
 #[test]
 fn test_worker_still_running_retains_flow_timeout_trigger() {
+    run_worker_test(|| {
     assert_blocked_worker_timeout_trigger(RetryTimeoutScope::Flow, WorkerStopTrigger::FlowTimeout);
+
+    });
 }
 
 /// Runs one blocked worker and checks its deterministic timeout trigger.

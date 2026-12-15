@@ -7,9 +7,7 @@
 // =============================================================================
 
 use std::sync::Arc;
-use std::thread;
 use std::time::Duration;
-use std::time::Instant;
 
 use qubit_atomic::Atomic;
 use qubit_clock::ManualMonotonicClock;
@@ -24,6 +22,8 @@ use qubit_retry::RetryPolicy;
 use qubit_retry::WorkerRetry;
 
 use crate::support::TestError;
+use crate::support::run_worker_test;
+use crate::support::wait_for_cancellation;
 
 /// Non-clone value used to verify worker value capture.
 #[derive(Debug, PartialEq, Eq)]
@@ -69,6 +69,7 @@ impl Drop for DropTrackedValue {
 
 #[test]
 fn test_worker_discards_timed_out_value_before_retry() {
+    run_worker_test(|| {
     let clock = ManualMonotonicClock::new_shared();
     let dropped = Arc::new(Atomic::new(false));
     let calls = Arc::new(Atomic::<usize>::new(0));
@@ -101,11 +102,9 @@ fn test_worker_discards_timed_out_value_before_retry() {
             let first = operation_calls.fetch_inc() == 0;
             if first {
                 operation_clock.advance(Duration::from_secs(1)).expect("expire attempt");
-                let watchdog = Instant::now() + Duration::from_secs(5);
-                while !token.is_cancelled() {
-                    assert!(Instant::now() < watchdog, "worker cancellation watchdog");
-                    thread::yield_now();
-                }
+                let watchdog_fired = Atomic::new(false);
+                wait_for_cancellation(&token, &watchdog_fired);
+                assert!(!watchdog_fired.load(), "worker cancellation watchdog fired");
             } else {
                 assert!(operation_dropped.load());
             }
@@ -118,6 +117,8 @@ fn test_worker_discards_timed_out_value_before_retry() {
     assert!(dropped.load());
     assert_eq!(calls.load(), 2);
     assert_eq!(result.context().attempts(), 2);
+
+    });
 }
 
 #[test]
