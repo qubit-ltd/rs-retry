@@ -10,14 +10,13 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::sync::mpsc::Receiver;
 use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;
 use qubit_clock::MonotonicInstant;
@@ -85,7 +84,7 @@ fn assert_tls_exit_is_bounded(operation_fails: bool, trigger: WorkerStopTrigger)
         entered: entered_sender,
         release: release_receiver,
     }));
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let operation_calls = Arc::clone(&calls);
     let token = RetryCancellationToken::new();
     let runner_token = token.clone();
@@ -104,7 +103,7 @@ fn assert_tls_exit_is_bounded(operation_fails: bool, trigger: WorkerStopTrigger)
             worker = worker.hard_attempt_timeout(Duration::from_secs(60));
         }
         let result = worker.run(move |_| {
-            operation_calls.fetch_add(1, Ordering::SeqCst);
+            operation_calls.fetch_inc();
             EXIT_GATE.with(|slot| *slot.borrow_mut() = gate.lock().expect("gate lock").take());
             if operation_fails {
                 Err("operation failed")
@@ -149,7 +148,7 @@ fn assert_tls_exit_is_bounded(operation_fails: bool, trigger: WorkerStopTrigger)
     };
     assert_eq!(error.context().operation_elapsed(), expected_elapsed);
     assert_eq!(error.context().last_attempt_elapsed(), expected_elapsed);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load(), 1);
 }
 
 #[test]
@@ -173,7 +172,7 @@ fn assert_tls_exit_time_accounted(operation_fails: bool) {
     }));
     let clock = ManualMonotonicClock::new_shared();
     let runner_clock = Arc::clone(&clock);
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let operation_calls = Arc::clone(&calls);
     let runner = thread::spawn(move || {
         let config = RetryConfig::<&'static str>::builder()
@@ -183,7 +182,7 @@ fn assert_tls_exit_time_accounted(operation_fails: bool) {
             .build()
             .expect("valid config");
         let result = WorkerRetry::new(&config).timer(runner_clock.new_timer()).run(move |_| {
-            operation_calls.fetch_add(1, Ordering::SeqCst);
+            operation_calls.fetch_inc();
             EXIT_GATE.with(|slot| {
                 *slot.borrow_mut() = gate.lock().expect("gate lock").take();
             });
@@ -218,7 +217,7 @@ fn assert_tls_exit_time_accounted(operation_fails: bool) {
         let success = result.expect("soft budget does not revoke success");
         *success.context()
     };
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load(), 1);
     assert_eq!(context.attempts(), 1);
     assert_eq!(context.operation_elapsed(), Duration::from_secs(7));
     assert_eq!(context.last_attempt_elapsed(), Duration::from_secs(7));

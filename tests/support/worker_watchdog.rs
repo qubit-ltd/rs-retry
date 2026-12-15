@@ -9,13 +9,12 @@
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::panic::resume_unwind;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 use std::time::Instant;
 
+use qubit_atomic::Atomic;
 use qubit_retry::AttemptCancellationToken;
 
 /// Bounds a worker test independently of the injected retry clock.
@@ -47,11 +46,11 @@ where
 }
 
 /// Releases a stuck test operation without relying on timer cancellation.
-pub(crate) fn wait_for_cancellation(token: &AttemptCancellationToken, watchdog_fired: &AtomicBool) {
+pub(crate) fn wait_for_cancellation(token: &AttemptCancellationToken, watchdog_fired: &Atomic<bool>) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !token.is_cancelled() {
         if Instant::now() >= deadline {
-            watchdog_fired.store(true, Ordering::SeqCst);
+            watchdog_fired.store(true);
             return;
         }
         thread::yield_now();

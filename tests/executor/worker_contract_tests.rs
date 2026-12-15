@@ -7,13 +7,11 @@
 // =============================================================================
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicU32;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;
 use qubit_clock::MonotonicInstant;
@@ -41,7 +39,7 @@ struct RegistrationAdvancingTimer {
     clock: Arc<ManualMonotonicClock>,
     timer: Arc<dyn Timer>,
     registered_deadline: mpsc::Sender<MonotonicInstant>,
-    registrations: AtomicU32,
+    registrations: Atomic<u32>,
 }
 
 impl Timer for RegistrationAdvancingTimer {
@@ -50,7 +48,7 @@ impl Timer for RegistrationAdvancingTimer {
     }
 
     fn at(&self, deadline: MonotonicInstant) -> Result<TimerFuture, TimeError> {
-        if self.registrations.fetch_add(1, Ordering::SeqCst) == 1 {
+        if self.registrations.fetch_inc() == 1 {
             self.registered_deadline
                 .send(deadline)
                 .expect("test receiver remains available");
@@ -75,12 +73,12 @@ fn test_worker_facade_retries_with_cooperative_token() {
         .fallback(RetryFallback::Retry)
         .build()
         .expect("valid config");
-    let attempts = Arc::new(AtomicU32::new(0));
+    let attempts = Arc::new(Atomic::<u32>::new(0));
     let result = WorkerRetry::new(&retry)
         .run({
             let attempts = Arc::clone(&attempts);
             move |_| {
-                if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                if attempts.fetch_inc() == 0 {
                     Err(UnitTestError)
                 } else {
                     Ok(9_u32)
@@ -102,7 +100,7 @@ fn test_worker_attempt_timeout_has_a_distinct_terminal_reason() {
             .expect("valid config");
         let clock = ManualMonotonicClock::new_shared();
         let operation_clock = Arc::clone(&clock);
-        let watchdog_fired = Arc::new(AtomicBool::new(false));
+        let watchdog_fired = Arc::new(Atomic::<bool>::new(false));
         let operation_watchdog = Arc::clone(&watchdog_fired);
         let error = WorkerRetry::new(&retry)
             .timer(clock.new_timer())
@@ -123,10 +121,7 @@ fn test_worker_attempt_timeout_has_a_distinct_terminal_reason() {
                 scope: RetryTimeoutScope::Attempt,
             }
         ));
-        assert!(
-            !watchdog_fired.load(Ordering::SeqCst),
-            "worker cancellation watchdog fired"
-        );
+        assert!(!watchdog_fired.load(), "worker cancellation watchdog fired");
     });
 }
 
@@ -140,7 +135,7 @@ fn test_worker_shorter_flow_timeout_reports_flow_source() {
             .expect("valid config");
         let clock = ManualMonotonicClock::new_shared();
         let operation_clock = Arc::clone(&clock);
-        let watchdog_fired = Arc::new(AtomicBool::new(false));
+        let watchdog_fired = Arc::new(Atomic::<bool>::new(false));
         let operation_watchdog = Arc::clone(&watchdog_fired);
         let error = WorkerRetry::new(&retry)
             .timer(clock.new_timer())
@@ -162,10 +157,7 @@ fn test_worker_shorter_flow_timeout_reports_flow_source() {
                 scope: RetryTimeoutScope::Flow,
             }
         ));
-        assert!(
-            !watchdog_fired.load(Ordering::SeqCst),
-            "worker cancellation watchdog fired"
-        );
+        assert!(!watchdog_fired.load(), "worker cancellation watchdog fired");
     });
 }
 
@@ -173,7 +165,7 @@ fn test_worker_shorter_flow_timeout_reports_flow_source() {
 fn test_worker_flow_timeout_caps_retry_sleep() {
     let clock = ManualMonotonicClock::new_shared();
     let worker_clock = Arc::clone(&clock);
-    let attempts = Arc::new(AtomicU32::new(0));
+    let attempts = Arc::new(Atomic::<u32>::new(0));
     let operation_attempts = Arc::clone(&attempts);
     let cancellation = RetryCancellationToken::new();
     let worker_cancellation = cancellation.clone();
@@ -197,7 +189,7 @@ fn test_worker_flow_timeout_caps_retry_sleep() {
             .hard_flow_timeout(Duration::from_millis(10))
             .cancellation_token(worker_cancellation)
             .run(move |_| {
-                operation_attempts.fetch_add(1, Ordering::SeqCst);
+                operation_attempts.fetch_inc();
                 Err::<(), _>(UnitTestError)
             })
             .map_err(Box::new)
@@ -229,7 +221,7 @@ fn test_worker_flow_timeout_caps_retry_sleep() {
             ..
         }
     ));
-    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(attempts.load(), 1);
     assert_eq!(error.context().total_elapsed(), Duration::from_millis(10));
 }
 
@@ -244,9 +236,9 @@ fn test_worker_backoff_registration_does_not_move_flow_deadline() {
         timer: clock.new_timer(),
         clock: Arc::clone(&clock),
         registered_deadline: deadline_sender,
-        registrations: AtomicU32::new(0),
+        registrations: Atomic::<u32>::new(0),
     });
-    let attempts = Arc::new(AtomicU32::new(0));
+    let attempts = Arc::new(Atomic::<u32>::new(0));
     let operation_attempts = Arc::clone(&attempts);
     let handle = thread::spawn(move || {
         let policy = RetryPolicy::builder()
@@ -263,7 +255,7 @@ fn test_worker_backoff_registration_does_not_move_flow_deadline() {
             .timer(timer)
             .hard_flow_timeout(Duration::from_secs(10))
             .run(move |_| {
-                operation_attempts.fetch_add(1, Ordering::SeqCst);
+                operation_attempts.fetch_inc();
                 Err::<(), _>(UnitTestError)
             })
     });
@@ -284,5 +276,5 @@ fn test_worker_backoff_registration_does_not_move_flow_deadline() {
             ..
         }
     ));
-    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(attempts.load(), 1);
 }

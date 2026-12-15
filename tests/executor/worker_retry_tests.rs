@@ -10,14 +10,12 @@ use std::num::NonZeroU32;
 use std::panic::panic_any;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 use std::time::Instant;
 
+use qubit_atomic::Atomic;
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;
 use qubit_clock::test_util::FaultInjectingTimer;
@@ -64,12 +62,12 @@ use crate::support::wait_for_cancellation;
 #[test]
 fn test_regression_worker_preserves_non_string_payload_after_drop_panic() {
     struct PanickingDrop {
-        drops: Arc<AtomicUsize>,
+        drops: Arc<Atomic<usize>>,
         recursive: bool,
     }
     impl Drop for PanickingDrop {
         fn drop(&mut self) {
-            self.drops.fetch_add(1, Ordering::SeqCst);
+            self.drops.fetch_inc();
             if self.recursive {
                 panic_any(Self {
                     drops: Arc::clone(&self.drops),
@@ -79,15 +77,15 @@ fn test_regression_worker_preserves_non_string_payload_after_drop_panic() {
             panic!("secondary payload destructor panic");
         }
     }
-    struct CompletionCount(Arc<AtomicUsize>);
+    struct CompletionCount(Arc<Atomic<usize>>);
     impl RetryObserver<()> for CompletionCount {
         fn on_terminal_failure(&self, _: &RetryErrorReason, _: &RetryContext) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.fetch_inc();
         }
     }
     for recursive in [false, true] {
-        let drops = Arc::new(AtomicUsize::new(0));
-        let completed = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
+        let completed = Arc::new(Atomic::<usize>::new(0));
         let worker_drops = Arc::clone(&drops);
         let config = RetryConfig::<()>::builder()
             .observer(CompletionCount(Arc::clone(&completed)))
@@ -101,8 +99,8 @@ fn test_regression_worker_preserves_non_string_payload_after_drop_panic() {
                 });
             })
             .expect_err("worker panic is terminal by default");
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
-        assert_eq!(completed.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load(), 1);
+        assert_eq!(completed.load(), 1);
         assert_eq!(error.context().attempts(), 1);
         assert!(error.completion_callback_failures().is_empty());
         assert!(matches!(error.reason(), RetryErrorReason::Aborted));
@@ -127,8 +125,8 @@ fn test_worker_facade_is_available() {
 
 #[test]
 fn test_worker_spawn_failure_preserves_infrastructure_diagnostic() {
-    let operation_calls = Arc::new(AtomicUsize::new(0));
-    let rule_calls = Arc::new(AtomicUsize::new(0));
+    let operation_calls = Arc::new(Atomic::<usize>::new(0));
+    let rule_calls = Arc::new(Atomic::<usize>::new(0));
     let policy = RetryPolicy::builder()
         .max_attempts(2)
         .build()
@@ -138,7 +136,7 @@ fn test_worker_spawn_failure_preserves_infrastructure_diagnostic() {
         .rule({
             let rule_calls = Arc::clone(&rule_calls);
             move |_: &AttemptFailure<TestError>, _: &RetryContext| {
-                rule_calls.fetch_add(1, Ordering::SeqCst);
+                rule_calls.fetch_inc();
                 RetryDecision::Retry
             }
         })
@@ -150,14 +148,14 @@ fn test_worker_spawn_failure_preserves_infrastructure_diagnostic() {
         .run({
             let operation_calls = Arc::clone(&operation_calls);
             move |_: AttemptCancellationToken| {
-                operation_calls.fetch_add(1, Ordering::SeqCst);
+                operation_calls.fetch_inc();
                 Err::<(), _>(TestError("operation should not run"))
             }
         })
         .expect_err("worker spawn should fail for an unrepresentable stack size");
 
-    assert_eq!(operation_calls.load(Ordering::SeqCst), 0);
-    assert_eq!(rule_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(operation_calls.load(), 0);
+    assert_eq!(rule_calls.load(), 0);
     let RetryErrorReason::Infrastructure {
         failure: RetryInfrastructureFailure::WorkerSpawn { message },
     } = error.reason()
@@ -248,7 +246,7 @@ fn test_worker_retry_matches_shared_terminal_matrix() {
 
 #[test]
 fn test_worker_retry_matches_shared_callback_matrix() {
-    let later_rule_calls = Arc::new(AtomicUsize::new(0));
+    let later_rule_calls = Arc::new(Atomic::<usize>::new(0));
     let rule_config = RetryConfig::<TestError>::builder()
         .max_attempts(2)
         .fallback(RetryFallback::Retry)
@@ -256,7 +254,7 @@ fn test_worker_retry_matches_shared_callback_matrix() {
         .rule({
             let later_rule_calls = Arc::clone(&later_rule_calls);
             move |_: &AttemptFailure<TestError>, _: &RetryContext| {
-                later_rule_calls.fetch_add(1, Ordering::SeqCst);
+                later_rule_calls.fetch_inc();
                 RetryDecision::Retry
             }
         })
@@ -418,7 +416,7 @@ fn test_worker_retry_matches_shared_infrastructure_and_timeout_matrix() {
                 RetryTimeoutScope::Attempt => worker.hard_attempt_timeout(Duration::from_millis(1)),
                 RetryTimeoutScope::Flow => worker.hard_flow_timeout(Duration::from_millis(1)),
             };
-            let watchdog_fired = Arc::new(AtomicBool::new(false));
+            let watchdog_fired = Arc::new(Atomic::<bool>::new(false));
             let operation_watchdog = Arc::clone(&watchdog_fired);
             let error = worker
                 .run(move |token| {
@@ -430,10 +428,7 @@ fn test_worker_retry_matches_shared_infrastructure_and_timeout_matrix() {
                 })
                 .expect_err("the cooperative worker must report its timeout");
             assert_matrix_timeout(&error, scope, 1);
-            assert!(
-                !watchdog_fired.load(Ordering::SeqCst),
-                "worker cancellation watchdog fired"
-            );
+            assert!(!watchdog_fired.load(), "worker cancellation watchdog fired");
         }
     });
 }
@@ -492,7 +487,7 @@ fn test_worker_timeout_uses_injected_timer() {
         let worker_clock = Arc::clone(&clock);
         let cancellation = RetryCancellationToken::new();
         let worker_cancellation = cancellation.clone();
-        let watchdog_fired = Arc::new(AtomicBool::new(false));
+        let watchdog_fired = Arc::new(Atomic::<bool>::new(false));
         let operation_watchdog = Arc::clone(&watchdog_fired);
         let (started_sender, started_receiver) = mpsc::channel();
         let handle = thread::spawn(move || {
@@ -527,10 +522,7 @@ fn test_worker_timeout_uses_injected_timer() {
         assert!(deadline.is_some(), "worker timeout must register on its injected timer");
         assert_matrix_timeout(&error, RetryTimeoutScope::Attempt, 1);
         assert_eq!(error.context().operation_elapsed(), Duration::from_secs(3600));
-        assert!(
-            !watchdog_fired.load(Ordering::SeqCst),
-            "worker cancellation watchdog fired"
-        );
+        assert!(!watchdog_fired.load(), "worker cancellation watchdog fired");
     });
 }
 
@@ -556,7 +548,7 @@ fn test_worker_timeout_registration_failure_does_not_admit_operation() {
 fn test_worker_timeout_poll_failure_reaps_operation() {
     run_worker_test(|| {
         let chain_config3 = RetryConfig::<TestError>::builder().build().expect("valid config");
-        let watchdog_fired = Arc::new(AtomicBool::new(false));
+        let watchdog_fired = Arc::new(Atomic::<bool>::new(false));
         let operation_watchdog = Arc::clone(&watchdog_fired);
         let error = WorkerRetry::new(&chain_config3)
             .hard_attempt_timeout(Duration::from_secs(1))
@@ -571,10 +563,7 @@ fn test_worker_timeout_poll_failure_reaps_operation() {
                 Ok::<(), TestError>(())
             })
             .expect_err("timer failure wins after cleanup");
-        assert!(
-            !watchdog_fired.load(Ordering::SeqCst),
-            "worker cancellation watchdog fired"
-        );
+        assert!(!watchdog_fired.load(), "worker cancellation watchdog fired");
         assert_matrix_infrastructure(&error, "timer", 1, None, false);
     });
 }

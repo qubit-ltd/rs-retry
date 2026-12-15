@@ -10,9 +10,6 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::task::Context;
 use std::task::Poll;
@@ -20,6 +17,7 @@ use std::task::Waker;
 use std::thread;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_clock::ClockDomain;
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;
@@ -65,7 +63,7 @@ use crate::support::rule_terminal_regressing_timer;
 /// Shared state for a manually completed pending timer future.
 struct PendingTimerState {
     /// Whether the test has completed the pending timer.
-    ready: AtomicBool,
+    ready: Atomic<bool>,
     /// Latest waker registered by the blocking retry runner.
     waker: Mutex<Option<Waker>>,
 }
@@ -73,7 +71,7 @@ struct PendingTimerState {
 impl PendingTimerState {
     /// Completes the timer and wakes its registered runner.
     fn complete(&self) {
-        self.ready.store(true, Ordering::SeqCst);
+        self.ready.store(true);
         if let Some(waker) = self
             .waker
             .lock()
@@ -96,7 +94,7 @@ impl Future for PendingTimerFuture {
 
     /// Completes after the test marks the shared timer state ready.
     fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
-        if self.state.ready.load(Ordering::SeqCst) {
+        if self.state.ready.load() {
             Poll::Ready(Ok(()))
         } else {
             *self
@@ -104,7 +102,7 @@ impl Future for PendingTimerFuture {
                 .waker
                 .lock()
                 .expect("pending timer waker lock should remain valid") = Some(context.waker().clone());
-            if self.state.ready.load(Ordering::SeqCst) {
+            if self.state.ready.load() {
                 Poll::Ready(Ok(()))
             } else {
                 Poll::Pending
@@ -262,11 +260,11 @@ fn test_sync_operation_error_records_failure_before_cancellation() {
 fn test_sync_backoff_cancellation_wakes_pending_manual_timer() {
     let cancellation = RetryCancellationToken::new();
     let runner_cancellation = cancellation.clone();
-    let operation_calls = Arc::new(AtomicUsize::new(0));
+    let operation_calls = Arc::new(Atomic::<usize>::new(0));
     let runner_operation_calls = Arc::clone(&operation_calls);
     let (registered_sender, registered_receiver) = mpsc::channel();
     let timer_state = Arc::new(PendingTimerState {
-        ready: AtomicBool::new(false),
+        ready: Atomic::<bool>::new(false),
         waker: Mutex::new(None),
     });
     let timer = Arc::new(PendingTimer {
@@ -286,7 +284,7 @@ fn test_sync_backoff_cancellation_wakes_pending_manual_timer() {
             .timer(timer)
             .cancellation_token(runner_cancellation)
             .run(move || {
-                runner_operation_calls.fetch_add(1, Ordering::SeqCst);
+                runner_operation_calls.fetch_inc();
                 Err::<(), _>(TestError("backoff"))
             });
         result_sender
@@ -316,13 +314,13 @@ fn test_sync_backoff_cancellation_wakes_pending_manual_timer() {
         Some(&TestError("backoff"))
     );
     assert_eq!(error.context().attempts(), 1);
-    assert_eq!(operation_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(operation_calls.load(), 1);
 }
 
 /// Clock that moves backward only when a successful operation is finalized.
 struct SuccessCompletionRegressingClock {
     domain: ClockDomain,
-    samples: AtomicUsize,
+    samples: Atomic<usize>,
 }
 
 impl SuccessCompletionRegressingClock {
@@ -330,7 +328,7 @@ impl SuccessCompletionRegressingClock {
     fn new() -> Self {
         Self {
             domain: ClockDomain::new(),
-            samples: AtomicUsize::new(0),
+            samples: Atomic::<usize>::new(0),
         }
     }
 }
@@ -343,7 +341,7 @@ impl MonotonicClock for SuccessCompletionRegressingClock {
 
     /// Returns an earlier instant on the success-completion sample.
     fn now(&self) -> MonotonicInstant {
-        let sample = self.samples.fetch_add(1, Ordering::SeqCst);
+        let sample = self.samples.fetch_inc();
         let elapsed = if sample < 4 {
             Duration::from_secs(1)
         } else {
@@ -458,7 +456,7 @@ impl RetryObserver<TestError> for AttemptScopeObserver {
 
 #[test]
 fn test_sync_retry_callbacks_retain_current_attempt_scope() {
-    let attempts = AtomicUsize::new(0);
+    let attempts = Atomic::<usize>::new(0);
     let policy = RetryPolicy::builder()
         .max_attempts(2)
         .backoff(BackoffPolicy::immediate())
@@ -476,7 +474,7 @@ fn test_sync_retry_callbacks_retain_current_attempt_scope() {
         .expect("valid config");
     let result = Retry::new(&config)
         .run(|| {
-            if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+            if attempts.fetch_inc() == 0 {
                 Err(TestError("retry"))
             } else {
                 Ok(())
@@ -515,7 +513,7 @@ fn test_sync_retry_preserves_last_failure_when_next_attempt_is_rejected() {
         .backoff(BackoffPolicy::immediate())
         .build()
         .unwrap();
-    let attempts = AtomicUsize::new(0);
+    let attempts = Atomic::<usize>::new(0);
     let total_budget_config = RetryConfig::<TestError>::builder()
         .policy(policy)
         .observer(ExhaustsBeforeSecondAttempt(Arc::clone(&clock)))
@@ -525,12 +523,12 @@ fn test_sync_retry_preserves_last_failure_when_next_attempt_is_rejected() {
     let error = Retry::new(&total_budget_config)
         .timer(Arc::new(clock.new_timer()))
         .run(|| {
-            attempts.fetch_add(1, Ordering::SeqCst);
+            attempts.fetch_inc();
             Err::<(), _>(TestError("first attempt failed"))
         })
         .unwrap_err();
 
-    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(attempts.load(), 1);
     assert!(matches!(
         error.reason(),
         RetryErrorReason::Exhausted {
@@ -595,7 +593,7 @@ fn test_sync_retry_matches_shared_terminal_matrix() {
 
 #[test]
 fn test_sync_retry_matches_shared_callback_matrix() {
-    let later_rule_calls = Arc::new(AtomicUsize::new(0));
+    let later_rule_calls = Arc::new(Atomic::<usize>::new(0));
     let rule_config = RetryConfig::<TestError>::builder()
         .max_attempts(2)
         .fallback(RetryFallback::Retry)
@@ -603,7 +601,7 @@ fn test_sync_retry_matches_shared_callback_matrix() {
         .rule({
             let later_rule_calls = Arc::clone(&later_rule_calls);
             move |_: &AttemptFailure<TestError>, _: &RetryContext| {
-                later_rule_calls.fetch_add(1, Ordering::SeqCst);
+                later_rule_calls.fetch_inc();
                 RetryDecision::Retry
             }
         })
@@ -790,11 +788,11 @@ fn test_sync_retry_retries_default_failure_before_success() {
         .fallback(RetryFallback::Retry)
         .build()
         .expect("valid config");
-    let attempts = AtomicUsize::new(0);
+    let attempts = Atomic::<usize>::new(0);
 
     let success = Retry::new(&retry)
         .run(|| {
-            if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+            if attempts.fetch_inc() == 0 {
                 Err(TestError("first attempt failed"))
             } else {
                 Ok(42_u32)

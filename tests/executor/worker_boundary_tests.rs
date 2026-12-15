@@ -9,12 +9,11 @@
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;
 use qubit_clock::Timer;
@@ -287,26 +286,26 @@ fn test_worker_facade_accepts_thread_name() {
 #[test]
 fn test_worker_nul_thread_name_returns_spawn_failure() {
     struct CompletionRecord {
-        calls: Arc<AtomicUsize>,
+        calls: Arc<Atomic<usize>>,
         context: Arc<Mutex<Option<RetryContext>>>,
     }
     impl RetryObserver<TestError> for CompletionRecord {
         fn on_terminal_failure(&self, _: &RetryErrorReason, context: &RetryContext) {
-            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.calls.fetch_inc();
             *self.context.lock().expect("completion context lock") = Some(*context);
         }
     }
 
-    let operation_calls = Arc::new(AtomicUsize::new(0));
-    let rule_calls = Arc::new(AtomicUsize::new(0));
-    let completion_calls = Arc::new(AtomicUsize::new(0));
+    let operation_calls = Arc::new(Atomic::<usize>::new(0));
+    let rule_calls = Arc::new(Atomic::<usize>::new(0));
+    let completion_calls = Arc::new(Atomic::<usize>::new(0));
     let completion_context = Arc::new(Mutex::new(None));
     let config = RetryConfig::<TestError>::builder()
         .policy(retry_once_policy())
         .rule({
             let rule_calls = Arc::clone(&rule_calls);
             move |_: &AttemptFailure<TestError>, _: &RetryContext| {
-                rule_calls.fetch_add(1, Ordering::SeqCst);
+                rule_calls.fetch_inc();
                 RetryDecision::Retry
             }
         })
@@ -322,7 +321,7 @@ fn test_worker_nul_thread_name_returns_spawn_failure() {
         .run({
             let operation_calls = Arc::clone(&operation_calls);
             move |_| {
-                operation_calls.fetch_add(1, Ordering::SeqCst);
+                operation_calls.fetch_inc();
                 Ok::<_, TestError>(())
             }
         })
@@ -339,9 +338,9 @@ fn test_worker_nul_thread_name_returns_spawn_failure() {
     assert!(!message.contains("a\0b"), "diagnostic must not echo the worker name");
     assert_eq!(error.context().attempts(), 0);
     assert_eq!(error.context().current_attempt(), None);
-    assert_eq!(operation_calls.load(Ordering::SeqCst), 0);
-    assert_eq!(rule_calls.load(Ordering::SeqCst), 0);
-    assert_eq!(completion_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(operation_calls.load(), 0);
+    assert_eq!(rule_calls.load(), 0);
+    assert_eq!(completion_calls.load(), 1);
     let terminal_context = completion_context.lock().expect("completion context lock");
     assert_eq!(terminal_context.as_ref().map(RetryContext::attempts), Some(0));
     assert_eq!(terminal_context.as_ref().and_then(RetryContext::current_attempt), None);

@@ -17,15 +17,14 @@ use std::sync::Arc;
 #[cfg(feature = "tokio")]
 use std::sync::Mutex;
 #[cfg(feature = "tokio")]
-use std::sync::atomic::AtomicUsize;
 #[cfg(feature = "tokio")]
-use std::sync::atomic::Ordering;
 #[cfg(feature = "tokio")]
 use std::task::Poll;
 #[cfg(feature = "tokio")]
 use std::time::Duration;
 
 #[cfg(feature = "tokio")]
+use qubit_atomic::Atomic;
 use qubit_clock::ManualMonotonicClock;
 #[cfg(feature = "tokio")]
 use qubit_clock::MonotonicClock;
@@ -194,14 +193,14 @@ async fn test_tokio_retry_attempt_uses_injected_timer() {
         "test",
         "injected timer unavailable",
     ));
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let error = TokioRetry::new(&config)
         .hard_attempt_timeout(Duration::from_secs(1))
         .timer(timer)
         .run_with_attempt({
             let calls = Arc::clone(&calls);
             move |_| {
-                calls.fetch_add(1, Ordering::SeqCst);
+                calls.fetch_inc();
                 async { Ok::<(), &str>(()) }
             }
         })
@@ -209,7 +208,7 @@ async fn test_tokio_retry_attempt_uses_injected_timer() {
         .expect_err("injected timer registration failure is returned");
     assert!(matches!(error.reason(), RetryErrorReason::Infrastructure { .. }));
     assert_eq!(error.context().attempts(), 0);
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(calls.load(), 0);
 }
 
 #[cfg(feature = "tokio")]
@@ -269,7 +268,7 @@ async fn test_tokio_retry_matches_shared_terminal_matrix() {
 #[cfg(feature = "tokio")]
 #[tokio::test]
 async fn test_tokio_retry_matches_shared_callback_matrix() {
-    let later_rule_calls = Arc::new(AtomicUsize::new(0));
+    let later_rule_calls = Arc::new(Atomic::<usize>::new(0));
     let rule_config = RetryConfig::<TestError>::builder()
         .max_attempts(2)
         .fallback(RetryFallback::Retry)
@@ -277,7 +276,7 @@ async fn test_tokio_retry_matches_shared_callback_matrix() {
         .rule({
             let later_rule_calls = Arc::clone(&later_rule_calls);
             move |_: &AttemptFailure<TestError>, _: &RetryContext| {
-                later_rule_calls.fetch_add(1, Ordering::SeqCst);
+                later_rule_calls.fetch_inc();
                 RetryDecision::Retry
             }
         })
@@ -457,7 +456,7 @@ async fn test_tokio_retry_matches_shared_infrastructure_and_timeout_matrix() {
 #[cfg(feature = "tokio")]
 #[tokio::test]
 async fn test_async_timeout_registration_failure_does_not_start_attempt() {
-    let poll_count = Arc::new(AtomicUsize::new(0));
+    let poll_count = Arc::new(Atomic::<usize>::new(0));
     let config = RetryConfig::<TestError>::builder()
         .max_attempts(1)
         .build()
@@ -474,7 +473,7 @@ async fn test_async_timeout_registration_failure_does_not_start_attempt() {
             move || {
                 let poll_count = Arc::clone(&poll_count);
                 poll_fn(move |_| {
-                    poll_count.fetch_add(1, Ordering::SeqCst);
+                    poll_count.fetch_inc();
                     Poll::Ready(Ok::<(), TestError>(()))
                 })
             }
@@ -491,7 +490,7 @@ async fn test_async_timeout_registration_failure_does_not_start_attempt() {
     assert_eq!(error.context().attempts(), 0);
     assert_eq!(error.context().current_attempt(), None);
     assert_eq!(error.context().current_hard_attempt_timeout(), None);
-    assert_eq!(poll_count.load(Ordering::SeqCst), 0);
+    assert_eq!(poll_count.load(), 0);
 }
 
 #[cfg(feature = "tokio")]
@@ -519,7 +518,7 @@ async fn test_async_timeout_uses_fixed_deadline_and_preserves_selected_scope() {
             .checked_add(attempt_timeout.min(flow_timeout))
             .expect("test effective deadline should be representable");
         let timer = Arc::new(AdvancingAtTimer::new(Arc::clone(&clock), Duration::from_secs(1)));
-        let operation_polls = Arc::new(AtomicUsize::new(0));
+        let operation_polls = Arc::new(Atomic::<usize>::new(0));
         let operation_advance = attempt_timeout.min(flow_timeout) - Duration::from_secs(1);
         let config = RetryConfig::<TestError>::builder()
             .max_attempts(1)
@@ -536,7 +535,7 @@ async fn test_async_timeout_uses_fixed_deadline_and_preserves_selected_scope() {
                     let clock = Arc::clone(&clock);
                     let operation_polls = Arc::clone(&operation_polls);
                     poll_fn(move |_| {
-                        if operation_polls.fetch_add(1, Ordering::SeqCst) == 0 {
+                        if operation_polls.fetch_inc() == 0 {
                             clock
                                 .advance(operation_advance)
                                 .expect("operation should advance to the deadline");
@@ -560,7 +559,7 @@ async fn test_async_timeout_uses_fixed_deadline_and_preserves_selected_scope() {
             Some(&AttemptFailure::TimedOut { scope: expected_scope })
         );
         assert_eq!(error.context().attempts(), 1);
-        assert!(operation_polls.load(Ordering::SeqCst) >= 1);
+        assert!(operation_polls.load() >= 1);
     }
 }
 
@@ -569,7 +568,7 @@ async fn test_async_timeout_uses_fixed_deadline_and_preserves_selected_scope() {
 async fn test_async_registration_reaching_deadline_does_not_start_operation() {
     let clock = ManualMonotonicClock::new_shared();
     let timer = Arc::new(AdvancingAtTimer::new(Arc::clone(&clock), Duration::from_secs(1)));
-    let poll_count = Arc::new(AtomicUsize::new(0));
+    let poll_count = Arc::new(Atomic::<usize>::new(0));
     let config = RetryConfig::<TestError>::builder()
         .max_attempts(1)
         .build()
@@ -582,7 +581,7 @@ async fn test_async_registration_reaching_deadline_does_not_start_operation() {
             move || {
                 let poll_count = Arc::clone(&poll_count);
                 poll_fn(move |_| {
-                    poll_count.fetch_add(1, Ordering::SeqCst);
+                    poll_count.fetch_inc();
                     Poll::Ready(Ok::<(), TestError>(()))
                 })
             }
@@ -599,7 +598,7 @@ async fn test_async_registration_reaching_deadline_does_not_start_operation() {
     assert_eq!(error.context().attempts(), 0);
     assert_eq!(error.context().current_attempt(), None);
     assert_eq!(error.context().current_hard_attempt_timeout(), None);
-    assert_eq!(poll_count.load(Ordering::SeqCst), 0);
+    assert_eq!(poll_count.load(), 0);
 }
 
 #[cfg(feature = "tokio")]
@@ -663,12 +662,12 @@ async fn test_tokio_immediate_retry_yields_to_biased_cancellation() {
         .build()
         .expect("valid config");
     let token = RetryCancellationToken::new();
-    let attempts = Arc::new(AtomicUsize::new(0));
+    let attempts = Arc::new(Atomic::<usize>::new(0));
     let execution = TokioRetry::new(&config).cancellation_token(token.clone());
     let retry = execution.run({
         let attempts = Arc::clone(&attempts);
         move || {
-            attempts.fetch_add(1, Ordering::SeqCst);
+            attempts.fetch_inc();
             async { Err::<(), _>("offline") }
         }
     });
@@ -690,5 +689,5 @@ async fn test_tokio_immediate_retry_yields_to_biased_cancellation() {
     ));
     assert_eq!(error.context().attempts(), 1);
     assert_eq!(error.last_error(), Some(&"offline"));
-    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(attempts.load(), 1);
 }

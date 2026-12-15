@@ -9,10 +9,9 @@
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_clock::ClockDomain;
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;
@@ -153,18 +152,18 @@ pub(crate) fn assert_callback_panic_elapsed(error: &RetryError<TestError>, phase
 /// Counts invocations of each observer phase independently.
 #[derive(Default)]
 pub(crate) struct ObserverPhaseCounts {
-    started: AtomicUsize,
-    failed: AtomicUsize,
-    scheduled: AtomicUsize,
+    started: Atomic<usize>,
+    failed: Atomic<usize>,
+    scheduled: Atomic<usize>,
 }
 
 impl ObserverPhaseCounts {
     /// Returns the number of calls observed for `phase`.
     pub(crate) fn calls(&self, phase: RetryCallbackPhase) -> usize {
         match phase {
-            RetryCallbackPhase::BeforeAttempt => self.started.load(Ordering::SeqCst),
-            RetryCallbackPhase::AttemptFailed => self.failed.load(Ordering::SeqCst),
-            RetryCallbackPhase::RetryScheduled => self.scheduled.load(Ordering::SeqCst),
+            RetryCallbackPhase::BeforeAttempt => self.started.load(),
+            RetryCallbackPhase::AttemptFailed => self.failed.load(),
+            RetryCallbackPhase::RetryScheduled => self.scheduled.load(),
             RetryCallbackPhase::RuleDecision | RetryCallbackPhase::Success | RetryCallbackPhase::TerminalFailure => 0,
         }
     }
@@ -211,17 +210,17 @@ pub(crate) struct CountingPhaseObserver(pub(crate) Arc<ObserverPhaseCounts>);
 impl RetryObserver<TestError> for CountingPhaseObserver {
     /// Records one before-attempt callback.
     fn on_before_attempt(&self, _context: &RetryContext) {
-        self.0.started.fetch_add(1, Ordering::SeqCst);
+        self.0.started.fetch_inc();
     }
 
     /// Records one attempt-failed callback.
     fn on_attempt_failed(&self, _failure: &AttemptFailure<TestError>, _context: &RetryContext) {
-        self.0.failed.fetch_add(1, Ordering::SeqCst);
+        self.0.failed.fetch_inc();
     }
 
     /// Records one retry-scheduled callback.
     fn on_retry_scheduled(&self, _backoff: &BackoffStep, _context: &RetryContext) {
-        self.0.scheduled.fetch_add(1, Ordering::SeqCst);
+        self.0.scheduled.fetch_inc();
     }
 }
 
@@ -272,7 +271,7 @@ pub(crate) fn assert_matrix_limit(
 }
 
 /// Asserts structured rule-panic attribution and retained attempt data.
-pub(crate) fn assert_matrix_rule_panic(error: &RetryError<TestError>, later_rule_calls: &AtomicUsize) {
+pub(crate) fn assert_matrix_rule_panic(error: &RetryError<TestError>, later_rule_calls: &Atomic<usize>) {
     assert_matrix_callback(
         error,
         RetryCallbackKind::Rule,
@@ -281,7 +280,7 @@ pub(crate) fn assert_matrix_rule_panic(error: &RetryError<TestError>, later_rule
         1,
         Some(1),
     );
-    assert_eq!(later_rule_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(later_rule_calls.load(), 0);
 }
 
 /// Asserts observer-panic attribution, callback short-circuiting, and context.
@@ -363,7 +362,7 @@ pub(crate) fn completion_regressing_timer() -> Arc<dyn Timer> {
     Arc::new(CompletionRegressingTimer {
         clock: CompletionRegressingClock {
             domain: ClockDomain::new(),
-            samples: AtomicUsize::new(0),
+            samples: Atomic::<usize>::new(0),
         },
     })
 }
@@ -374,7 +373,7 @@ pub(crate) fn rule_terminal_regressing_timer() -> Arc<dyn Timer> {
     Arc::new(RuleTerminalRegressingTimer {
         clock: RuleTerminalRegressingClock {
             domain: ClockDomain::new(),
-            samples: AtomicUsize::new(0),
+            samples: Atomic::<usize>::new(0),
         },
     })
 }
@@ -426,7 +425,7 @@ fn assert_matrix_callback(
 /// Clock that returns a regressing fifth sample for completion handling.
 struct CompletionRegressingClock {
     domain: ClockDomain,
-    samples: AtomicUsize,
+    samples: Atomic<usize>,
 }
 
 impl MonotonicClock for CompletionRegressingClock {
@@ -437,7 +436,7 @@ impl MonotonicClock for CompletionRegressingClock {
 
     /// Returns a regressing sample after admission and attempt commitment.
     fn now(&self) -> MonotonicInstant {
-        let sample = self.samples.fetch_add(1, Ordering::SeqCst);
+        let sample = self.samples.fetch_inc();
         let elapsed = if sample < 4 {
             Duration::from_secs(1)
         } else {
@@ -460,7 +459,7 @@ struct CompletionRegressingTimer {
 /// Clock that regresses only after a rule has selected a terminal result.
 struct RuleTerminalRegressingClock {
     domain: ClockDomain,
-    samples: AtomicUsize,
+    samples: Atomic<usize>,
 }
 
 impl MonotonicClock for RuleTerminalRegressingClock {
@@ -471,7 +470,7 @@ impl MonotonicClock for RuleTerminalRegressingClock {
 
     /// Returns a regressing seventh sample after rule evaluation completes.
     fn now(&self) -> MonotonicInstant {
-        let sample = self.samples.fetch_add(1, Ordering::SeqCst);
+        let sample = self.samples.fetch_inc();
         let elapsed = if sample < 6 {
             Duration::from_secs(1)
         } else {

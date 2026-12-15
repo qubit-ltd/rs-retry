@@ -11,9 +11,6 @@ use std::num::NonZeroU32;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::task::Context;
 use std::task::Poll;
@@ -23,6 +20,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use std::time::Instant;
 
+use qubit_atomic::Atomic;
 use qubit_clock::ManualMonotonicClock;
 use qubit_clock::MonotonicClock;
 use qubit_clock::MonotonicInstant;
@@ -63,13 +61,13 @@ fn join_runner_before_watchdog(runner: JoinHandle<()>) {
 
 /// Counts attempt-failed observer callbacks.
 struct CountAttemptFailed {
-    calls: Arc<AtomicUsize>,
+    calls: Arc<Atomic<usize>>,
 }
 
 /// Shared state for a manually completed pending timer future.
 struct PendingTimerState {
     /// Whether the test has completed the pending timer.
-    ready: AtomicBool,
+    ready: Atomic<bool>,
     /// Latest waker registered by the blocking retry runner.
     waker: Mutex<Option<Waker>>,
 }
@@ -77,7 +75,7 @@ struct PendingTimerState {
 impl PendingTimerState {
     /// Completes the timer and wakes its registered runner.
     fn complete(&self) {
-        self.ready.store(true, Ordering::SeqCst);
+        self.ready.store(true);
         if let Some(waker) = self
             .waker
             .lock()
@@ -100,7 +98,7 @@ impl Future for PendingTimerFuture {
 
     /// Completes after the test marks the shared timer state ready.
     fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
-        if self.state.ready.load(Ordering::SeqCst) {
+        if self.state.ready.load() {
             Poll::Ready(Ok(()))
         } else {
             *self
@@ -108,7 +106,7 @@ impl Future for PendingTimerFuture {
                 .waker
                 .lock()
                 .expect("pending timer waker lock should remain valid") = Some(context.waker().clone());
-            if self.state.ready.load(Ordering::SeqCst) {
+            if self.state.ready.load() {
                 Poll::Ready(Ok(()))
             } else {
                 Poll::Pending
@@ -134,7 +132,7 @@ struct CancellingFailingTimer {
     /// Token cancelled during timer registration.
     cancellation: RetryCancellationToken,
     /// Number of attempted timer registrations.
-    registrations: Arc<AtomicUsize>,
+    registrations: Arc<Atomic<usize>>,
 }
 
 impl Timer for CancellingFailingTimer {
@@ -146,7 +144,7 @@ impl Timer for CancellingFailingTimer {
 
     /// Cancels the retry before returning a deterministic registration error.
     fn at(&self, _deadline: MonotonicInstant) -> Result<TimerFuture, TimeError> {
-        self.registrations.fetch_add(1, Ordering::SeqCst);
+        self.registrations.fetch_inc();
         self.cancellation.cancel();
         Err(TimeError::InstantOverflow)
     }
@@ -174,18 +172,18 @@ impl RetryObserver<TestError> for CountAttemptFailed {
     /// Records one failed-attempt callback.
     #[inline]
     fn on_attempt_failed(&self, _failure: &AttemptFailure<TestError>, _context: &RetryContext) {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.calls.fetch_inc();
     }
 }
 
 /// Verifies the legacy no-token worker path still waits for its timer.
 #[test]
 fn test_worker_backoff_without_cancellation_token_reaches_next_attempt() {
-    let operation_calls = Arc::new(AtomicUsize::new(0));
+    let operation_calls = Arc::new(Atomic::<usize>::new(0));
     let runner_operation_calls = Arc::clone(&operation_calls);
     let (registered_sender, registered_receiver) = mpsc::channel();
     let timer_state = Arc::new(PendingTimerState {
-        ready: AtomicBool::new(false),
+        ready: Atomic::<bool>::new(false),
         waker: Mutex::new(None),
     });
     let timer = Arc::new(PendingTimer {
@@ -204,7 +202,7 @@ fn test_worker_backoff_without_cancellation_token_reaches_next_attempt() {
         let result = WorkerRetry::new(&config)
             .timer(timer)
             .run(move |_: AttemptCancellationToken| {
-                if runner_operation_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                if runner_operation_calls.fetch_inc() == 0 {
                     Err(TestError("retry"))
                 } else {
                     Ok(42_u32)
@@ -229,7 +227,7 @@ fn test_worker_backoff_without_cancellation_token_reaches_next_attempt() {
 
     assert_eq!(*success.value(), 42);
     assert_eq!(success.context().attempts(), 2);
-    assert_eq!(operation_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(operation_calls.load(), 2);
 }
 
 /// Verifies pre-cancellation prevents worker construction and operation start.
@@ -237,7 +235,7 @@ fn test_worker_backoff_without_cancellation_token_reaches_next_attempt() {
 fn test_worker_pre_cancellation_does_not_start_operation() {
     let cancellation = RetryCancellationToken::new();
     cancellation.cancel();
-    let operation_calls = Arc::new(AtomicUsize::new(0));
+    let operation_calls = Arc::new(Atomic::<usize>::new(0));
     let config = RetryConfig::<TestError>::builder()
         .max_attempts(2)
         .build()
@@ -247,7 +245,7 @@ fn test_worker_pre_cancellation_does_not_start_operation() {
         .run({
             let operation_calls = Arc::clone(&operation_calls);
             move |_: AttemptCancellationToken| {
-                operation_calls.fetch_add(1, Ordering::SeqCst);
+                operation_calls.fetch_inc();
                 Ok::<(), TestError>(())
             }
         })
@@ -260,7 +258,7 @@ fn test_worker_pre_cancellation_does_not_start_operation() {
     assert!(error.last_failure().is_none());
     assert_eq!(error.context().attempts(), 0);
     assert_eq!(error.context().current_attempt(), None);
-    assert_eq!(operation_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(operation_calls.load(), 0);
 }
 
 /// Verifies active cancellation marks the attempt token and wins over success.
@@ -336,8 +334,8 @@ fn test_worker_attempt_cancellation_supports_maximum_grace() {
 fn test_worker_attempt_cancellation_discards_late_error() {
     let cancellation = RetryCancellationToken::new();
     let operation_cancellation = cancellation.clone();
-    let failed_observer_calls = Arc::new(AtomicUsize::new(0));
-    let rule_calls = Arc::new(AtomicUsize::new(0));
+    let failed_observer_calls = Arc::new(Atomic::<usize>::new(0));
+    let rule_calls = Arc::new(Atomic::<usize>::new(0));
     let retry = RetryConfig::<TestError>::builder()
         .max_attempts(2)
         .observer(CountAttemptFailed {
@@ -346,7 +344,7 @@ fn test_worker_attempt_cancellation_discards_late_error() {
         .rule({
             let rule_calls = Arc::clone(&rule_calls);
             move |_: &AttemptFailure<TestError>, _: &RetryContext| {
-                rule_calls.fetch_add(1, Ordering::SeqCst);
+                rule_calls.fetch_inc();
                 RetryDecision::Retry
             }
         })
@@ -366,8 +364,8 @@ fn test_worker_attempt_cancellation_discards_late_error() {
     };
     assert_eq!(*phase, RetryCancellationPhase::Attempt);
     assert!(error.last_failure().is_none());
-    assert_eq!(failed_observer_calls.load(Ordering::SeqCst), 0);
-    assert_eq!(rule_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(failed_observer_calls.load(), 0);
+    assert_eq!(rule_calls.load(), 0);
 }
 
 /// Verifies non-cooperative cancellation retains the active worker scope.
@@ -375,9 +373,9 @@ fn test_worker_attempt_cancellation_discards_late_error() {
 fn test_worker_cancellation_reports_still_running_with_cancellation_trigger() {
     let cancellation = RetryCancellationToken::new();
     let operation_cancellation = cancellation.clone();
-    let operation_calls = Arc::new(AtomicUsize::new(0));
-    let failed_observer_calls = Arc::new(AtomicUsize::new(0));
-    let rule_calls = Arc::new(AtomicUsize::new(0));
+    let operation_calls = Arc::new(Atomic::<usize>::new(0));
+    let failed_observer_calls = Arc::new(Atomic::<usize>::new(0));
+    let rule_calls = Arc::new(Atomic::<usize>::new(0));
     let (release_sender, release_receiver) = mpsc::channel();
     let release_receiver = Arc::new(Mutex::new(release_receiver));
     let config = RetryConfig::<TestError>::builder()
@@ -389,7 +387,7 @@ fn test_worker_cancellation_reports_still_running_with_cancellation_trigger() {
         .rule({
             let rule_calls = Arc::clone(&rule_calls);
             move |_: &AttemptFailure<TestError>, _: &RetryContext| {
-                rule_calls.fetch_add(1, Ordering::SeqCst);
+                rule_calls.fetch_inc();
                 RetryDecision::Retry
             }
         })
@@ -402,7 +400,7 @@ fn test_worker_cancellation_reports_still_running_with_cancellation_trigger() {
             let operation_calls = Arc::clone(&operation_calls);
             let release_receiver = Arc::clone(&release_receiver);
             move |_: AttemptCancellationToken| {
-                if operation_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                if operation_calls.fetch_inc() == 0 {
                     return Err(TestError("previous failure"));
                 }
                 operation_cancellation.cancel();
@@ -432,9 +430,9 @@ fn test_worker_cancellation_reports_still_running_with_cancellation_trigger() {
     );
     assert_eq!(error.context().attempts(), 2);
     assert_eq!(error.context().current_attempt().map(NonZeroU32::get), Some(2));
-    assert_eq!(operation_calls.load(Ordering::SeqCst), 2);
-    assert_eq!(failed_observer_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(rule_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(operation_calls.load(), 2);
+    assert_eq!(failed_observer_calls.load(), 1);
+    assert_eq!(rule_calls.load(), 1);
 }
 
 /// Verifies cancellation wins when a pending backoff timer also becomes ready.
@@ -442,11 +440,11 @@ fn test_worker_cancellation_reports_still_running_with_cancellation_trigger() {
 fn test_worker_backoff_cancellation_wins_over_timer_completion() {
     let cancellation = RetryCancellationToken::new();
     let runner_cancellation = cancellation.clone();
-    let operation_calls = Arc::new(AtomicUsize::new(0));
+    let operation_calls = Arc::new(Atomic::<usize>::new(0));
     let runner_operation_calls = Arc::clone(&operation_calls);
     let (registered_sender, registered_receiver) = mpsc::channel();
     let timer_state = Arc::new(PendingTimerState {
-        ready: AtomicBool::new(false),
+        ready: Atomic::<bool>::new(false),
         waker: Mutex::new(None),
     });
     let timer = Arc::new(PendingTimer {
@@ -467,7 +465,7 @@ fn test_worker_backoff_cancellation_wins_over_timer_completion() {
             .timer(timer)
             .cancellation_token(runner_cancellation)
             .run(move |_: AttemptCancellationToken| {
-                runner_operation_calls.fetch_add(1, Ordering::SeqCst);
+                runner_operation_calls.fetch_inc();
                 Err::<(), _>(TestError("backoff"))
             });
         result_sender
@@ -501,7 +499,7 @@ fn test_worker_backoff_cancellation_wins_over_timer_completion() {
     assert_eq!(error.context().current_attempt(), None);
     assert_eq!(error.context().next_delay(), Some(Duration::from_secs(4)));
     assert_eq!(error.context().retry_after_hint(), Some(Duration::from_secs(4)));
-    assert_eq!(operation_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(operation_calls.load(), 1);
 }
 
 /// Verifies registration-time cancellation wins over the timer error.
@@ -509,7 +507,7 @@ fn test_worker_backoff_cancellation_wins_over_timer_completion() {
 fn test_worker_backoff_registration_cancellation_wins_over_timer_failure() {
     let delay = Duration::from_secs(4);
     let cancellation = RetryCancellationToken::new();
-    let registrations = Arc::new(AtomicUsize::new(0));
+    let registrations = Arc::new(Atomic::<usize>::new(0));
     let timer = Arc::new(CancellingFailingTimer {
         clock: ManualMonotonicClock::new_shared(),
         cancellation: cancellation.clone(),
@@ -527,7 +525,7 @@ fn test_worker_backoff_registration_cancellation_wins_over_timer_failure() {
         .run(|_: AttemptCancellationToken| Err::<(), _>(TestError("registration")))
         .expect_err("registration-time cancellation must stop the retry");
 
-    assert_eq!(registrations.load(Ordering::SeqCst), 1);
+    assert_eq!(registrations.load(), 1);
     let RetryErrorReason::Cancelled { phase } = error.reason() else {
         panic!("expected a cancellation terminal");
     };
