@@ -137,6 +137,9 @@ def prepare_consumer(directory: Path) -> Path:
     lockfile = ROOT / "Cargo.lock"
     if lockfile.exists():
         shutil.copyfile(lockfile, consumer / "Cargo.lock")
+    toolchain = ROOT / "rust-toolchain.toml"
+    if toolchain.exists():
+        shutil.copyfile(toolchain, consumer / "rust-toolchain.toml")
     return consumer
 
 

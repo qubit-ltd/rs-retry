@@ -195,7 +195,7 @@ enqueue the operation for that deadline instead:
 This deterministic example needs a direct `qubit-clock` dependency with its test utility enabled:
 
 ```bash
-cargo add qubit-clock@0.13 --features test-util
+cargo add qubit-clock@0.14 --features test-util
 ```
 
 <!-- retry-example: kind=run features=none deps=clock-test-util -->
@@ -375,7 +375,7 @@ qubit-retry = { version = "^0.27", features = ["tokio"] }
 The later `TokioRetry` examples also need a direct Tokio dependency. Add it with:
 
 ```bash
-cargo add tokio@1.52 --features rt,macros,time
+cargo add tokio@1.54 --features rt,macros,time
 ```
 
 For blocking worker examples use:
@@ -938,7 +938,7 @@ operations, classify errors, or emit retry observer notifications for you.
 For this example add `qubit-clock` directly with its test utilities:
 
 ```bash
-cargo add qubit-clock@0.13 --features test-util
+cargo add qubit-clock@0.14 --features test-util
 ```
 
 Advance a manual clock to verify operation time and total time independently:

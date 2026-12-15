@@ -102,6 +102,9 @@ class ProcessAndTemporaryConsumerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="consumer path ") as temp_name:
             base = Path(temp_name)
             consumer = MODULE.prepare_consumer(base)
+            toolchain = MODULE.ROOT / "rust-toolchain.toml"
+            if toolchain.exists():
+                self.assertEqual((consumer / "rust-toolchain.toml").read_bytes(), toolchain.read_bytes())
             manifest = (consumer / "Cargo.toml").read_text(encoding="utf-8")
             self.assertIn(str(MODULE.ROOT), manifest)
             calls = []
