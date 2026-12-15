@@ -999,4 +999,7 @@ fn main() {
 和手册中所有带标注的 Rust/Cargo 代码块。检查器使用当前源码的 path 依赖、临时消费 crate
 和离线 Cargo 解析，因此运行前需要缓存相应依赖。冷缓存或 CI 环境可运行
 `python3 -B scripts/check_doc_examples.py --fetch`，先为每个临时消费者下载依赖，再离线运行。
-仓库 local CI hook 会运行 checker 回归和启用 fetch 的文档检查；临时消费者与 Cargo target 目录均位于仓库外。
+GitHub Actions 的 `verify-scripts` 作业会运行这些脚本检查。本地可显式运行
+`python3 -B -m unittest scripts/check_doc_examples_tests.py scripts/check_worker_feature_gate_tests.py scripts/migrate_retry_config_api_tests.py`，
+再运行 `python3 -B scripts/check_doc_examples.py --fetch` 和
+`python3 -B scripts/check_worker_feature_gate.py --fetch`。临时消费者与 Cargo target 目录均位于仓库外。

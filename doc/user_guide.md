@@ -1078,5 +1078,9 @@ The checker uses this checkout as a path dependency, temporary consumer crates,
 and offline Cargo resolution; dependencies must already be cached. For a cold cache
 or CI, run `python3 -B scripts/check_doc_examples.py --fetch` to fetch each temporary
 consumer's dependencies before its offline run.
-The repository's local CI hook runs the checker tests and this fetch-enabled check;
-all temporary consumers and their Cargo target directory stay outside the repository.
+GitHub Actions runs these script checks in the `verify-scripts` job. Locally, run the
+checker tests with `python3 -B -m unittest scripts/check_doc_examples_tests.py
+scripts/check_worker_feature_gate_tests.py scripts/migrate_retry_config_api_tests.py`, then
+run `python3 -B scripts/check_doc_examples.py --fetch` and
+`python3 -B scripts/check_worker_feature_gate.py --fetch`. All temporary consumers
+and their Cargo target directory stay outside the repository.

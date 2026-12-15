@@ -302,12 +302,17 @@ Use deterministic manual-clock/poll/channel regressions for ordering, payload
 Drop panic, interval endpoints, diagnostics ownership, and worker exit proof.
 Do not replace those with timing-sensitive sleeps or wall-clock thresholds.
 
-CI covers default/none, serde-only, tokio-only, and all features, strict rustdoc,
-doctests, benchmark compilation, and bilingual executable examples. The local
-project hook runs checker unit tests and the checker with `--fetch`; direct checker
-invocation stays offline by default. Fetch prepares each temporary consumer before
-its offline run, and all consumers and the shared Cargo target directory stay
-outside the repository. Documentation blocks carry explicit feature annotations
+The `validate-feature-matrix` GitHub Actions job validates `.infra/ci/cargo-matrix.json`,
+whose Cargo checks cover no-default-features, serde-only, async-only, worker-only,
+tokio-only, and all-features clippy. The `rust-ci` job covers strict rustdoc, doctests,
+and benchmark compilation. The separate GitHub Actions `verify-scripts` job runs
+the checker regression tests, bilingual executable examples, and worker feature gate.
+Locally, run `python3 -B -m unittest scripts/check_doc_examples_tests.py
+scripts/check_worker_feature_gate_tests.py scripts/migrate_retry_config_api_tests.py`,
+`python3 -B scripts/check_doc_examples.py --fetch`, and
+`python3 -B scripts/check_worker_feature_gate.py --fetch` explicitly. Fetch prepares
+each temporary consumer before its offline run, and all consumers and the shared
+Cargo target directory stay outside the repository. Documentation blocks carry explicit feature annotations
 and use the current path dependency. The checker preserves file/line diagnostics.
 Benchmarks compare representative sync, retry, completion-observer, and worker
 costs; performance is measured separately from correctness.

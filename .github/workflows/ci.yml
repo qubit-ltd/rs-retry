@@ -49,3 +49,16 @@ jobs:
               and ((.features // []) | type == "array" and all(.[]; type == "string"))
             )
           ' "$config" > /dev/null
+
+  verify-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Prepare repository Rust toolchain
+        run: rustup show active-toolchain
+      - name: Run script regression tests
+        run: python3 -B -m unittest scripts/check_doc_examples_tests.py scripts/check_worker_feature_gate_tests.py scripts/migrate_retry_config_api_tests.py
+      - name: Verify documentation examples
+        run: python3 -B scripts/check_doc_examples.py --fetch
+      - name: Verify worker feature gate
+        run: python3 -B scripts/check_worker_feature_gate.py --fetch

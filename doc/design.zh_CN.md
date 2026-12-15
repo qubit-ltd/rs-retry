@@ -225,9 +225,14 @@ HTTP 的 method、URL、status、preview、`retry_after`、`log_redactor` 均保
 优先使用手动时钟、poll 和通道构造确定性回归，验证优先级、payload Drop panic、区间端点、诊断所有权和 worker 退出证明。
 不使用依赖调度运气的 sleep 或绝对耗时阈值替代正确性断言。
 
-CI 覆盖默认/无 feature、serde-only、tokio-only、all-features、严格 rustdoc、doctest、benchmark 编译以及双语可执行示例。
-项目 local hook 运行 checker 单元测试和带 `--fetch` 的 checker；直接调用 checker 时默认离线。
-Fetch 为每个临时消费者预备依赖后再离线运行，消费者和共享 Cargo target 目录均位于仓库外。
+GitHub Actions 的 `validate-feature-matrix` 作业校验 `.infra/ci/cargo-matrix.json`；其中 Cargo 检查覆盖
+no-default-features、serde-only、async-only、worker-only、tokio-only 和 all-features clippy。
+`rust-ci` 作业覆盖严格 rustdoc、doctest 与 benchmark 编译。独立的 `verify-scripts` 作业运行校验器回归测试、
+双语可执行示例和 worker feature gate。本地可显式运行
+`python3 -B -m unittest scripts/check_doc_examples_tests.py scripts/check_worker_feature_gate_tests.py scripts/migrate_retry_config_api_tests.py`、
+`python3 -B scripts/check_doc_examples.py --fetch` 和
+`python3 -B scripts/check_worker_feature_gate.py --fetch`。Fetch 为每个临时消费者预备依赖后再离线运行，
+消费者和共享 Cargo target 目录均位于仓库外。
 文档代码块显式标注 feature，在引用当前 path 依赖的临时消费 crate 中运行，并保留原文件与行号定位。
 benchmark 比较具有代表性的同步成功、重试、完成观察者和 worker 成本；性能测量独立于正确性测试。
 
