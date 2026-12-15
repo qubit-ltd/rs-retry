@@ -7,8 +7,8 @@
 // =============================================================================
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+
+use qubit_atomic::Atomic;
 
 use qubit_retry::AttemptFailure;
 use qubit_retry::Retry;
@@ -27,11 +27,11 @@ impl RetryRule<()> for AbortRule {
     }
 }
 
-struct CountingRule(Arc<AtomicUsize>);
+struct CountingRule(Arc<Atomic<usize>>);
 
 impl RetryRule<()> for CountingRule {
     fn decide(&self, _: &AttemptFailure<()>, _: &RetryContext) -> RetryDecision {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.fetch_inc();
         RetryDecision::Abort
     }
 }
@@ -42,14 +42,14 @@ fn test_unclassified_application_error_aborts_by_default() {
         .max_attempts(3)
         .build()
         .expect("valid config");
-    let calls = AtomicUsize::new(0);
+    let calls = Atomic::<usize>::new(0);
     let error = Retry::new(&retry)
         .run(|| {
-            calls.fetch_add(1, Ordering::SeqCst);
+            calls.fetch_inc();
             Err::<(), _>("permanent")
         })
         .unwrap_err();
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load(), 1);
     assert!(matches!(error.reason(), RetryErrorReason::Aborted));
 }
 
@@ -60,14 +60,14 @@ fn test_explicit_retry_fallback_retries_unclassified_errors() {
         .fallback(RetryFallback::Retry)
         .build()
         .expect("valid config");
-    let calls = AtomicUsize::new(0);
+    let calls = Atomic::<usize>::new(0);
     let error = Retry::new(&retry)
         .run(|| {
-            calls.fetch_add(1, Ordering::SeqCst);
+            calls.fetch_inc();
             Err::<(), _>("temporary")
         })
         .unwrap_err();
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(calls.load(), 2);
     assert!(matches!(error.reason(), RetryErrorReason::Exhausted { .. }));
 }
 
@@ -85,7 +85,7 @@ fn test_explicit_rule_keeps_order_and_reason() {
 
 #[test]
 fn test_clone_shares_callbacks_and_preserves_behavior() {
-    let calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(Atomic::<usize>::new(0));
     let callback_calls = Arc::clone(&calls);
     let retry = RetryConfig::<()>::builder()
         .max_attempts(2)
@@ -94,7 +94,7 @@ fn test_clone_shares_callbacks_and_preserves_behavior() {
         .expect("valid config");
     let cloned = retry.clone();
     let _ = Retry::new(&cloned).run(|| Err::<(), _>(()));
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.load(), 1);
 }
 
 #[test]

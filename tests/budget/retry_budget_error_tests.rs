@@ -8,9 +8,9 @@
 //! Tests for retry budget construction errors.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
+
+use qubit_atomic::Atomic;
 
 use qubit_clock::ClockDomain;
 use qubit_clock::ManualMonotonicClock;
@@ -42,7 +42,7 @@ fn test_new_accepts_soft_budget_without_representable_deadline() {
 /// A controllable clock permits contract violations without real-time races.
 struct BrokenClock {
     origin: MonotonicInstant,
-    nanos: AtomicU64,
+    nanos: Atomic<u64>,
 }
 
 impl MonotonicClock for BrokenClock {
@@ -55,7 +55,7 @@ impl MonotonicClock for BrokenClock {
     }
     fn now(&self) -> MonotonicInstant {
         self.origin
-            .checked_add(Duration::from_nanos(self.nanos.load(Ordering::Relaxed)))
+            .checked_add(Duration::from_nanos(self.nanos.load_relaxed()))
             .expect("small test sample")
     }
 }
@@ -65,26 +65,26 @@ impl MonotonicClock for BrokenClock {
 fn test_clock_regression_returns_structured_error() {
     let clock = BrokenClock {
         origin: ManualMonotonicClock::new().now(),
-        nanos: AtomicU64::new(10),
+        nanos: Atomic::<u64>::new(10),
     };
     let policy = RetryPolicy::builder().build().expect("valid policy");
     let mut budget = RetryBudget::new(&clock, *policy.admission_limits()).expect("valid domain");
     let attempt = budget.begin_attempt().expect("first attempt");
-    clock.nanos.store(20, Ordering::Relaxed);
+    clock.nanos.store_relaxed(20);
     let snapshot = budget.finish_attempt(attempt).expect("valid completion");
     assert_eq!(snapshot.operation_elapsed(), Duration::from_nanos(10));
-    clock.nanos.store(15, Ordering::Relaxed);
+    clock.nanos.store_relaxed(15);
     assert!(matches!(budget.snapshot(), Err(RetryBudgetError::Clock(_))));
     assert!(matches!(budget.begin_attempt(), Err(RetryBudgetError::Clock(_))));
     assert!(matches!(
         budget.check_retry_after(Duration::ZERO),
         Err(RetryBudgetError::Clock(_))
     ));
-    clock.nanos.store(30, Ordering::Relaxed);
+    clock.nanos.store_relaxed(30);
     let token = budget.begin_attempt().expect("valid admission after rejected sample");
-    clock.nanos.store(25, Ordering::Relaxed);
+    clock.nanos.store_relaxed(25);
     assert!(matches!(budget.finish_attempt(token), Err(RetryBudgetError::Clock(_))));
-    clock.nanos.store(35, Ordering::Relaxed);
+    clock.nanos.store_relaxed(35);
     let snapshot = budget.snapshot().expect("coherent observation");
     assert_eq!(snapshot.attempts(), 2);
     assert_eq!(snapshot.operation_elapsed(), Duration::from_nanos(10));

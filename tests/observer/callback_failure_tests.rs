@@ -7,8 +7,8 @@
 // =============================================================================
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+
+use qubit_atomic::Atomic;
 
 use qubit_retry::AttemptFailure;
 use qubit_retry::Retry;
@@ -32,13 +32,13 @@ impl RetryObserver<TestError> for PanickingObserver {
 /// Verifies an earlier observer panic prevents the later rule callback.
 #[test]
 fn test_callback_failure_stops_later_callback_kinds() {
-    let rule_calls = Arc::new(AtomicUsize::new(0));
+    let rule_calls = Arc::new(Atomic::<usize>::new(0));
     let retry = RetryConfig::<TestError>::builder()
         .observer(PanickingObserver)
         .rule({
             let rule_calls = Arc::clone(&rule_calls);
             move |_: &AttemptFailure<TestError>, _: &RetryContext| {
-                rule_calls.fetch_add(1, Ordering::SeqCst);
+                rule_calls.fetch_inc();
                 RetryDecision::UseDefault
             }
         })
@@ -52,5 +52,5 @@ fn test_callback_failure_stops_later_callback_kinds() {
     };
     assert_eq!(callback.callback(), RetryCallbackKind::Observer);
     assert_eq!(callback.index(), 0);
-    assert_eq!(rule_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(rule_calls.load(), 0);
 }
