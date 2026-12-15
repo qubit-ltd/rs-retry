@@ -9,6 +9,7 @@
 use std::future::Future;
 use std::mem::ManuallyDrop;
 use std::pin::Pin;
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::task::Context;
@@ -211,7 +212,7 @@ fn test_retry_cancellation_token_independent_tokens_do_not_share_source() {
 fn test_retry_cancellation_token_cancel_is_idempotent() {
     let token = RetryCancellationToken::new();
     let (counter, waker) = counting_waker();
-    let mut cancelled = Box::pin(token.cancelled());
+    let mut cancelled = pin!(token.cancelled());
     assert_eq!(Poll::Pending, poll_once(cancelled.as_mut(), &waker));
 
     token.cancel();
@@ -227,8 +228,8 @@ fn test_retry_cancellation_token_cancel_wakes_all_waiters() {
     let token = RetryCancellationToken::new();
     let (first_counter, first_waker) = counting_waker();
     let (second_counter, second_waker) = counting_waker();
-    let mut first = Box::pin(token.cancelled());
-    let mut second = Box::pin(token.cancelled());
+    let mut first = pin!(token.cancelled());
+    let mut second = pin!(token.cancelled());
     assert_eq!(Poll::Pending, poll_once(first.as_mut(), &first_waker));
     assert_eq!(Poll::Pending, poll_once(second.as_mut(), &second_waker));
 
@@ -245,7 +246,7 @@ fn test_retry_cancellation_token_cancel_wakes_all_waiters() {
 fn test_retry_cancellation_token_cancel_after_registration_wakes_waiter() {
     let token = RetryCancellationToken::new();
     let (counter, waker) = counting_waker();
-    let mut cancelled = Box::pin(token.cancelled());
+    let mut cancelled = pin!(token.cancelled());
     assert_eq!(Poll::Pending, poll_once(cancelled.as_mut(), &waker));
 
     token.cancel();
@@ -260,7 +261,7 @@ fn test_retry_cancellation_token_repoll_updates_existing_registration() {
     let token = RetryCancellationToken::new();
     let (stale_counter, stale_waker) = counting_waker();
     let (current_counter, current_waker) = counting_waker();
-    let mut cancelled = Box::pin(token.cancelled());
+    let mut cancelled = pin!(token.cancelled());
 
     assert_eq!(Poll::Pending, poll_once(cancelled.as_mut(), &stale_waker));
     assert_eq!(Poll::Pending, poll_once(cancelled.as_mut(), &current_waker));
@@ -278,7 +279,7 @@ fn test_retry_cancellation_token_cancellation_during_registration_is_ready() {
     let (sender, receiver) = mpsc::channel();
     let handle = thread::spawn(move || {
         let waker = cancel_on_clone_waker(&thread_token);
-        let mut cancelled = Box::pin(thread_token.cancelled());
+        let mut cancelled = pin!(thread_token.cancelled());
         sender
             .send(poll_once(cancelled.as_mut(), &waker) == Poll::Ready(()))
             .expect("test receiver must remain available");
@@ -296,7 +297,7 @@ fn test_retry_cancellation_token_repoll_drop_can_reenter_cancellation() {
     let (sender, receiver) = mpsc::channel();
     let handle = thread::spawn(move || {
         let stale_waker = drop_cancelling_waker(&thread_token);
-        let mut cancelled = Box::pin(thread_token.cancelled());
+        let mut cancelled = pin!(thread_token.cancelled());
         let first = poll_once(cancelled.as_mut(), &stale_waker);
         let second = poll_once(cancelled.as_mut(), Waker::noop());
         sender
@@ -306,7 +307,7 @@ fn test_retry_cancellation_token_repoll_drop_can_reenter_cancellation() {
 
     assert_reentrant_callback_completes(receiver, handle, "waker replacement drop");
     assert!(token.is_cancelled());
-    let mut cancelled = Box::pin(token.cancelled());
+    let mut cancelled = pin!(token.cancelled());
     assert_eq!(Poll::Ready(()), poll_once(cancelled.as_mut(), Waker::noop()));
 }
 
@@ -319,14 +320,15 @@ fn test_retry_cancellation_token_drop_can_reenter_cancellation() {
     let (sender, receiver) = mpsc::channel();
     let handle = thread::spawn(move || {
         let waker = drop_cancelling_waker(&thread_token);
-        let mut cancelled = Box::pin(thread_token.cancelled());
-        let pending = poll_once(cancelled.as_mut(), &waker) == Poll::Pending;
-        drop(cancelled);
+        let pending = {
+            let mut cancelled = pin!(thread_token.cancelled());
+            poll_once(cancelled.as_mut(), &waker) == Poll::Pending
+        };
         sender.send(pending).expect("test receiver must remain available");
     });
 
     assert_reentrant_callback_completes(receiver, handle, "pending future drop");
     assert!(token.is_cancelled());
-    let mut cancelled = Box::pin(token.cancelled());
+    let mut cancelled = pin!(token.cancelled());
     assert_eq!(Poll::Ready(()), poll_once(cancelled.as_mut(), Waker::noop()));
 }

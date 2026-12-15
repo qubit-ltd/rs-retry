@@ -8,6 +8,7 @@
 //! Public cancellation-future behavior.
 
 use std::future::Future;
+use std::pin::pin;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
@@ -18,7 +19,7 @@ use qubit_retry::RetryCancellationToken;
 fn test_retry_cancelled_is_ready_after_public_cancellation() {
     let token = RetryCancellationToken::new();
     token.cancel();
-    let mut future = Box::pin(token.cancelled());
+    let mut future = pin!(token.cancelled());
     let waker = Waker::noop();
     assert_eq!(future.as_mut().poll(&mut Context::from_waker(waker)), Poll::Ready(()));
 }
