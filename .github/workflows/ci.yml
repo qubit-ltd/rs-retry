@@ -25,3 +25,8 @@ jobs:
       pages: write
       id-token: write
     uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@main
+    with:
+      verify-extra-script: |
+        python3 -B -m unittest scripts/check_doc_examples_tests.py scripts/check_worker_feature_gate_tests.py
+        python3 -B scripts/check_doc_examples.py --fetch
+        python3 -B scripts/check_worker_feature_gate.py --fetch
