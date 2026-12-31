@@ -1,6 +1,7 @@
 """Regression tests for the documentation executable-block contract."""
 import importlib.util
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -9,6 +10,12 @@ from unittest import mock
 SPEC = importlib.util.spec_from_file_location("check_doc_examples", Path(__file__).with_name("check_doc_examples.py"))
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
+
+
+def package_version():
+    root = Path(__file__).parents[1]
+    package = MODULE.tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
+    return package["package"]["version"]
 
 
 class ExampleContractTests(unittest.TestCase):
@@ -131,8 +138,10 @@ class ExampleContractTests(unittest.TestCase):
             MODULE.cargo_dependency(example, "0.22.0")
 
     def test_cargo_example_version_must_match_current_release(self):
-        caret = self.parse('<!-- retry-example: kind=cargo features=none -->\n```toml\n[dependencies]\nqubit-retry = "^0.27"\n```\n')[0]
-        self.assertEqual(MODULE.cargo_dependency(caret, "0.27.0")["version"], "^0.27")
+        version = package_version()
+        minor = MODULE.minor_line(version)
+        caret = self.parse(f'<!-- retry-example: kind=cargo features=none -->\n```toml\n[dependencies]\nqubit-retry = "^{minor}"\n```\n')[0]
+        self.assertEqual(MODULE.cargo_dependency(caret, version)["version"], f"^{minor}")
         example = self.parse('<!-- retry-example: kind=cargo features=none -->\n```toml\n[dependencies]\nqubit-retry = "0.21"\n```\n')[0]
         with self.assertRaisesRegex(ValueError, "version"):
             MODULE.cargo_dependency(example, "0.22.0")
@@ -143,72 +152,82 @@ class DocumentVersionTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
+        self.version = package_version()
+        self.minor = MODULE.minor_line(self.version)
+        major, minor = (int(part) for part in self.minor.split("."))
+        self.previous_minor = f"{major}.{minor - 1}"
         for name in MODULE.VERSIONED_DOCUMENTS:
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            declaration = "**qubit-retry ^0.26**\n" if name in MODULE.VERSION_DECLARATIONS else ""
+            declaration = f"**qubit-retry ^{self.minor}**\n" if name in MODULE.VERSION_DECLARATIONS else ""
             path.write_text(
-                f"{declaration}[API](https://docs.rs/qubit-retry/0.26/qubit_retry/)\n",
+                f"{declaration}[API](https://docs.rs/qubit-retry/{self.minor}/qubit_retry/)\n",
                 encoding="utf-8",
             )
 
     def test_all_current_versions_are_accepted(self):
-        MODULE.check_document_versions(self.root, "0.26.2")
+        MODULE.check_document_versions(self.root, self.version)
 
     def test_each_guide_and_design_declaration_must_match(self):
         for name in MODULE.VERSION_DECLARATIONS:
             with self.subTest(document=name):
                 path = self.root / name
-                path.write_text(path.read_text(encoding="utf-8").replace("^0.26", "^0.25", 1), encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, rf"{name}:1.*\^0\.25.*\^0\.26"):
-                    MODULE.check_document_versions(self.root, "0.26.2")
-                path.write_text(path.read_text(encoding="utf-8").replace("^0.25", "^0.26", 1), encoding="utf-8")
+                path.write_text(path.read_text(encoding="utf-8").replace(f"^{self.minor}", f"^{self.previous_minor}", 1), encoding="utf-8")
+                with self.assertRaisesRegex(
+                    ValueError,
+                    rf"{name}:1.*\^{re.escape(self.previous_minor)}.*\^{re.escape(self.minor)}",
+                ):
+                    MODULE.check_document_versions(self.root, self.version)
+                path.write_text(path.read_text(encoding="utf-8").replace(f"^{self.previous_minor}", f"^{self.minor}", 1), encoding="utf-8")
 
     def test_missing_and_repeated_declarations_are_rejected(self):
         path = self.root / "doc/user_guide.md"
-        path.write_text("[API](https://docs.rs/qubit-retry/0.26/qubit_retry/)\n", encoding="utf-8")
+        path.write_text(f"[API](https://docs.rs/qubit-retry/{self.minor}/qubit_retry/)\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, r"doc/user_guide.md:1.*missing"):
-            MODULE.check_document_versions(self.root, "0.26.2")
-        path.write_text("**qubit-retry ^0.26**\n**qubit-retry ^0.26**\n[API](https://docs.rs/qubit-retry/0.26/qubit_retry/)\n", encoding="utf-8")
+            MODULE.check_document_versions(self.root, self.version)
+        path.write_text(f"**qubit-retry ^{self.minor}**\n**qubit-retry ^{self.minor}**\n[API](https://docs.rs/qubit-retry/{self.minor}/qubit_retry/)\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, r"doc/user_guide.md:2.*repeated"):
-            MODULE.check_document_versions(self.root, "0.26.2")
+            MODULE.check_document_versions(self.root, self.version)
 
     def test_api_link_must_match_and_keeps_its_line(self):
-        for name, prefix in (("README.md", "# README\n"), ("doc/user_guide.md", "**qubit-retry ^0.26**\n")):
+        for name, prefix in (("README.md", "# README\n"), ("doc/user_guide.md", f"**qubit-retry ^{self.minor}**\n")):
             with self.subTest(document=name):
                 path = self.root / name
                 path.write_text(
-                    f"{prefix}[API](https://docs.rs/qubit-retry/0.25/qubit_retry/)\n",
+                    f"{prefix}[API](https://docs.rs/qubit-retry/{self.previous_minor}/qubit_retry/)\n",
                     encoding="utf-8",
                 )
-                with self.assertRaisesRegex(ValueError, rf"{name}:2.*0\.25.*0\.26"):
-                    MODULE.check_document_versions(self.root, "0.26.2")
+                with self.assertRaisesRegex(ValueError, rf"{name}:2.*{self.previous_minor}.*{self.minor}"):
+                    MODULE.check_document_versions(self.root, self.version)
                 path.write_text(
-                    f"{prefix}[API](https://docs.rs/qubit-retry/0.26/qubit_retry/)\n",
+                    f"{prefix}[API](https://docs.rs/qubit-retry/{self.minor}/qubit_retry/)\n",
                     encoding="utf-8",
                 )
 
     def test_unversioned_docs_rs_links_are_allowed(self):
         path = self.root / "README.md"
         path.write_text("[API](https://docs.rs/qubit-retry/qubit_retry/)\n", encoding="utf-8")
-        MODULE.check_document_versions(self.root, "0.26.2")
+        MODULE.check_document_versions(self.root, self.version)
 
     def test_historical_design_files_are_not_scanned(self):
         history = self.root / "doc/design-2025.md"
         history.write_text("**qubit-retry ^0.25**\n[API](https://docs.rs/qubit-retry/0.25/qubit_retry/)\n", encoding="utf-8")
-        MODULE.check_document_versions(self.root, "0.26.2")
+        MODULE.check_document_versions(self.root, self.version)
 
     def test_package_version_change_requires_document_sync(self):
-        with self.assertRaisesRegex(ValueError, "0.27"):
-            MODULE.check_document_versions(self.root, "0.27.0")
+        major, minor = (int(part) for part in self.minor.split("."))
+        next_minor = f"{major}.{minor + 1}"
+        next_version = f"{next_minor}.0"
+        with self.assertRaisesRegex(ValueError, self.minor):
+            MODULE.check_document_versions(self.root, next_version)
         for name in MODULE.VERSIONED_DOCUMENTS:
             path = self.root / name
-            path.write_text(path.read_text(encoding="utf-8").replace("0.26", "0.27"), encoding="utf-8")
-        MODULE.check_document_versions(self.root, "0.27.0")
+            path.write_text(path.read_text(encoding="utf-8").replace(self.minor, next_minor), encoding="utf-8")
+        MODULE.check_document_versions(self.root, next_version)
 
     def test_guide_api_titles_match_the_target_version(self):
         root = Path(__file__).parents[1]
-        version = MODULE.tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+        version = package_version()
         minor = MODULE.minor_line(version)
         titles = {
             "doc/user_guide.md": f"API reference for ^{minor}",
@@ -225,15 +244,17 @@ class FetchExecutionTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        (self.root / "Cargo.toml").write_text('[package]\nversion = "0.26.0"\n[dependencies]\nqubit-clock = "^0.14"\ntokio = { version = "^1.54" }\n', encoding="utf-8")
+        version = package_version()
+        minor = MODULE.minor_line(version)
+        (self.root / "Cargo.toml").write_text(f'[package]\nversion = "{version}"\n[dependencies]\nqubit-clock = "^0.14"\ntokio = {{ version = "^1.54" }}\n', encoding="utf-8")
         (self.root / "Cargo.lock").write_text("version = 4\n", encoding="utf-8")
         (self.root / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "stable"\n', encoding="utf-8")
         for name in MODULE.VERSIONED_DOCUMENTS:
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            declaration = "**qubit-retry ^0.26**\n" if name in MODULE.VERSION_DECLARATIONS else ""
+            declaration = f"**qubit-retry ^{minor}**\n" if name in MODULE.VERSION_DECLARATIONS else ""
             path.write_text(
-                f"{declaration}[API](https://docs.rs/qubit-retry/0.26/qubit_retry/)\n",
+                f"{declaration}[API](https://docs.rs/qubit-retry/{minor}/qubit_retry/)\n",
                 encoding="utf-8",
             )
         self.document = self.root / "doc" / "user_guide.md"
